@@ -52,3 +52,9 @@ Current weight = `shares × price / total value`. If any holding has drifted fur
 5. **Backtests mislead.** They mislead through look-ahead bias (using information you wouldn't have had), overfitting (trying many settings and reporting the best), survivorship bias (today's tickers are the companies that survived), and ignoring costs, taxes and slippage. This app avoids look-ahead and charges costs, but it can't fix survivorship bias or your own parameter-tweaking.
 6. **Stress tests are linear.** The custom-scenario model is first order. Options, credit spreads, liquidity and correlation breakdowns aren't modelled. Historical replays capture those effects, but only for crises that already happened.
 7. **Data quality.** Yahoo Finance data is free and unofficial. It's fine for a portfolio project, but a production system would use a vendor feed with corporate-action handling.
+
+## Model validation
+
+**VaR backtest.** Each day, 1-day historical VaR is estimated from the previous 250 trading days only, then compared with the next day's actual return. A *breach* is a day that lost more than the VaR. At 95% confidence you expect breaches on about 5% of days.
+
+**Kupiec proportion-of-failures test.** The likelihood ratio `LR = −2 ln[(1−p)^(n−x) p^x] + 2 ln[(1−x/n)^(n−x) (x/n)^x]` follows a χ² distribution with 1 degree of freedom under the null hypothesis that the true breach rate is `p`. A p-value below 0.05 means the model is miscalibrated: there are too many breaches (risk is underestimated) or too few (it is overestimated). This is the same idea as the Basel "traffic light" test banks use for their VaR models.

@@ -6,6 +6,7 @@ is the annual covariance matrix (daily cov * 252).
 
 from __future__ import annotations
 
+import warnings
 from dataclasses import dataclass, field
 
 import cvxpy as cp
@@ -71,10 +72,13 @@ def _cvx_constraints(w: cp.Variable, tickers: list[str], cons: Constraints) -> l
 
 
 def _solve(problem: cp.Problem) -> None:
-    try:
-        problem.solve(solver=cp.CLARABEL)
-    except cp.error.SolverError:
-        problem.solve(solver=cp.SCS)
+    with warnings.catch_warnings():
+        # "optimal_inaccurate" is accepted below; no need to warn the user about it
+        warnings.filterwarnings("ignore", message="Solution may be inaccurate")
+        try:
+            problem.solve(solver=cp.CLARABEL)
+        except cp.error.SolverError:
+            problem.solve(solver=cp.SCS)
     if problem.status not in ("optimal", "optimal_inaccurate"):
         raise ValueError(f"Optimizer could not find a solution ({problem.status}). "
                          "The constraints may be infeasible.")

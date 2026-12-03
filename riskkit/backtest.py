@@ -10,7 +10,7 @@ Honesty rules this module follows:
 
 from __future__ import annotations
 
-from typing import Callable
+from collections.abc import Callable
 
 import numpy as np
 import pandas as pd
@@ -61,7 +61,8 @@ def run_backtest(prices: pd.DataFrame, weight_fn: WeightFn, freq: str | None = "
             traded = float((target - w).abs().sum())             # fraction of value traded
             cost_today = traded * cost_bps / 1e4
             value *= 1 - cost_today
-            turnovers.append(traded / 2)
+            if weights_hist:          # the initial purchase is not "turnover"
+                turnovers.append(traded / 2)
             w = target
             weights_hist[day] = target
         # apply today's returns and let weights drift

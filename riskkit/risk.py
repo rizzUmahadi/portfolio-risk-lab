@@ -139,6 +139,13 @@ def parametric_var(r: pd.Series, alpha: float = 0.05, horizon_days: int = 1) -> 
     return float(-(mu + sigma * norm.ppf(alpha)))
 
 
+def parametric_es(r: pd.Series, alpha: float = 0.05, horizon_days: int = 1) -> float:
+    """Normal-distribution expected shortfall: sigma * pdf(z) / alpha - mu."""
+    from scipy.stats import norm
+    mu, sigma = r.mean() * horizon_days, r.std(ddof=1) * np.sqrt(horizon_days)
+    return float(sigma * norm.pdf(norm.ppf(alpha)) / alpha - mu)
+
+
 def simulate_portfolio_returns(returns: pd.DataFrame, weights: pd.Series,
                                n_sims: int = 10_000, horizon_days: int = 1,
                                dist: str = "normal", df: int = 5,
@@ -218,6 +225,7 @@ def risk_report(prices: pd.DataFrame, weights: pd.Series, benchmark: pd.Series,
     hvar = historical_var(port_r, alpha, horizon_days)
     hes = historical_es(port_r, alpha, horizon_days)
     pvar = parametric_var(port_r, alpha, horizon_days)
+    pes = parametric_es(port_r, alpha, horizon_days)
     mvar, mes, sims = monte_carlo_var(rets, weights, alpha, n_sims=n_sims,
                                       horizon_days=horizon_days, dist=mc_dist)
     dd = max_drawdown(port_r)
@@ -239,11 +247,114 @@ def risk_report(prices: pd.DataFrame, weights: pd.Series, benchmark: pd.Series,
         "drawdown": dd,
         "drawdown_series": drawdown_series(port_r),
         "hist_var": hvar, "hist_es": hes,
-        "param_var": pvar,
+        "param_var": pvar, "param_es": pes,
         "mc_var": mvar, "mc_es": mes, "mc_sims": sims,
         "var_dollars": {k: v * portfolio_value for k, v in
                         {"Historical": hvar, "Parametric (normal)": pvar,
                          f"Monte Carlo ({mc_dist})": mvar}.items()},
         "risk_contrib": risk_contributions(weights, cov_annual),
         "cov_annual": cov_annual,
+    }
+
+
+# ------------------------------------------------- performance vs benchmark
+
+def sortino_ratio(r: pd.Series, risk_free: float = 0.0) -> float:
+    """Like Sharpe, but only penalises downside volatility."""
+    downside = np.minimum(r - risk_free / TRADING_DAYS, 0)
+    dd = np.sqrt((downside ** 2).mean()) * np.sqrt(TRADING_DAYS)
+    return (annualized_return(r) - risk_free) / dd if dd > 0 else np.nan
+
+
+def calmar_ratio(r: pd.Series) -> float:
+    """Annual return divided by the size of the max drawdown."""
+    mdd = max_drawdown(r).max_drawdown
+    return annualized_return(r) / abs(mdd) if mdd < 0 else np.nan
+
+
+def tracking_error(r: pd.Series, bench: pd.Series) -> float:
+    active = (r - bench).dropna()
+    return float(active.std(ddof=1) * np.sqrt(TRADING_DAYS))
+
+
+def information_ratio(r: pd.Series, bench: pd.Series) -> float:
+    df = pd.concat([r, bench], axis=1).dropna()
+    te = tracking_error(df.iloc[:, 0], df.iloc[:, 1])
+    excess = annualized_return(df.iloc[:, 0]) - annualized_return(df.iloc[:, 1])
+    return excess / te if te > 0 else np.nan
+
+
+def performance_table(port: pd.Series, bench: pd.Series, risk_free: float = 0.0,
+                      names: tuple[str, str] = ("Portfolio", "Benchmark")) -> pd.DataFrame:
+    """Side-by-side performance and risk statistics."""
+    df = pd.concat([port, bench], axis=1).dropna()
+    p, b = df.iloc[:, 0], df.iloc[:, 1]
+
+    def stats(x, is_port):
+        return {
+            "Annual return": annualized_return(x),
+            "Volatility": float(annualized_vol(x)),
+            "Sharpe ratio": sharpe_ratio(x, risk_free),
+            "Sortino ratio": sortino_ratio(x, risk_free),
+            "Max drawdown": max_drawdown(x).max_drawdown,
+            "Calmar ratio": calmar_ratio(x),
+            "Beta": beta(x, b),
+            "Correlation to benchmark": float(x.corr(b)),
+            "Tracking error": tracking_error(x, b) if is_port else 0.0,
+            "Information ratio": information_ratio(x, b) if is_port else np.nan,
+            "Best day": float(x.max()),
+            "Worst day": float(x.min()),
+            "% positive days": float((x > 0).mean()),
+        }
+    return pd.DataFrame({names[0]: stats(p, True), names[1]: stats(b, False)})
+
+
+def rolling_beta(r: pd.Series, bench: pd.Series, window: int = 126) -> pd.Series:
+    df = pd.concat([r, bench], axis=1).dropna()
+    cov = df.iloc[:, 0].rolling(window).cov(df.iloc[:, 1])
+    var = df.iloc[:, 1].rolling(window).var()
+    return (cov / var).dropna()
+
+
+# --------------------------------------------------------- VaR backtesting
+
+def kupiec_pof(n_obs: int, n_exceptions: int, alpha: float) -> tuple[float, float]:
+    """Kupiec (1995) proportion-of-failures test.
+
+    H0: the true exception rate equals alpha. Returns (LR statistic, p-value).
+    A small p-value (< 0.05) means the VaR model is miscalibrated.
+    """
+    from scipy.stats import chi2
+    x, n, p = n_exceptions, n_obs, alpha
+    if n == 0:
+        return np.nan, np.nan
+    phat = x / n
+
+    def ll(prob):
+        # log-likelihood of x exceptions in n trials, handling the 0/1 edge cases
+        a = (n - x) * np.log(1 - prob) if x < n else 0.0
+        b = x * np.log(prob) if x > 0 else 0.0
+        return a + b
+
+    lr = -2 * (ll(p) - ll(phat)) if 0 < phat < 1 else -2 * (ll(p) - 0.0)
+    return float(lr), float(1 - chi2.cdf(lr, df=1))
+
+
+def var_backtest(r: pd.Series, alpha: float = 0.05, window: int = 250) -> dict:
+    """Rolling 1-day historical VaR, re-estimated each day from the previous
+    `window` days only, compared with the return that actually happened."""
+    var = (-r.rolling(window).quantile(alpha)).shift(1).dropna()
+    actual = r.reindex(var.index)
+    exceptions = actual < -var
+    n, x = len(var), int(exceptions.sum())
+    lr, pval = kupiec_pof(n, x, alpha)
+    return {
+        "var": var, "actual": actual, "exceptions": exceptions,
+        "n_obs": n, "n_exceptions": x, "expected": alpha * n,
+        "exception_rate": x / n if n else np.nan,
+        "kupiec_lr": lr, "kupiec_pvalue": pval,
+        "verdict": ("Not enough data" if n < 100 else
+                    "Model OK (exceptions consistent with the confidence level)" if pval >= 0.05 else
+                    "Model underestimates risk (too many exceptions)" if x > alpha * n else
+                    "Model overestimates risk (too few exceptions)"),
     }

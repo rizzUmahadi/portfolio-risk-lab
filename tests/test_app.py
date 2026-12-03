@@ -1,5 +1,4 @@
 """Smoke test: the whole Streamlit app runs end to end on offline sample data."""
-import os
 from pathlib import Path
 
 import pytest

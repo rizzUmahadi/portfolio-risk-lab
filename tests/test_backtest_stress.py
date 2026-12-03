@@ -40,7 +40,7 @@ def test_no_lookahead():
         return pd.Series({"A": 0.5, "B": 0.5})
 
     res = bt.run_backtest(p, fn, "ME", lookback_days=100)
-    for last_seen, rb_day in zip(seen, res["weights"].index):
+    for last_seen, rb_day in zip(seen, res["weights"].index, strict=True):
         assert last_seen < rb_day
 
 
@@ -105,3 +105,9 @@ def test_custom_stress_math_and_overrides():
     assert t["share_of_loss"].sum() == pytest.approx(1.0)
     t2 = stress.custom_stress(w, betas, 100_000, -0.20, 2.0, overrides={"BND": 0.0})
     assert t2.loc["BND", "pnl"] == 0 and t2.loc["BND", "method"] == "override"
+
+
+def test_buy_and_hold_has_zero_turnover():
+    p = _prices()[["A"]]
+    res = bt.run_backtest(p, lambda h: pd.Series({"A": 1.0}), None)
+    assert res["avg_turnover"] == 0.0

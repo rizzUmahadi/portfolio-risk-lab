@@ -101,3 +101,60 @@ def test_risk_report_runs_on_sample_data():
     assert rep["risk_contrib"]["pct_of_risk"].sum() == pytest.approx(1.0)
     # bonds should be the least correlated with Apple
     assert rep["corr"].loc["AAPL", "TLT"] < rep["corr"].loc["AAPL", "SPY"]
+
+
+def test_kupiec_accepts_correct_rate_and_rejects_wrong_one():
+    _, p_ok = risk.kupiec_pof(1000, 50, 0.05)
+    _, p_bad = risk.kupiec_pof(1000, 100, 0.05)
+    assert p_ok == pytest.approx(1.0)
+    assert p_bad < 0.001
+
+
+def test_kupiec_zero_exceptions():
+    lr, p = risk.kupiec_pof(500, 0, 0.05)
+    assert lr > 0 and p < 0.001
+
+
+def test_var_backtest_on_iid_normal_is_calibrated():
+    rng = np.random.default_rng(5)
+    r = pd.Series(rng.normal(0, 0.01, 3000), index=_dates(3000))
+    res = risk.var_backtest(r, alpha=0.05, window=250)
+    assert res["exception_rate"] == pytest.approx(0.05, abs=0.012)
+    assert res["kupiec_pvalue"] > 0.01
+    # VaR on day t must only use data before day t
+    t = res["var"].index[0]
+    pos = r.index.get_loc(t)
+    assert res["var"].iloc[0] == pytest.approx(-np.quantile(r.iloc[pos - 250:pos], 0.05), rel=1e-6)
+
+
+def test_sortino_ignores_upside():
+    up = pd.Series([0.02, -0.01] * 100)
+    more_up = pd.Series([0.05, -0.01] * 100)
+    # adding upside raises return but not downside deviation
+    assert risk.sortino_ratio(more_up) > risk.sortino_ratio(up)
+
+
+def test_tracking_error_zero_for_identical_series():
+    rng = np.random.default_rng(0)
+    b = pd.Series(rng.normal(0, 0.01, 300), index=_dates(300))
+    assert risk.tracking_error(b, b) == pytest.approx(0.0)
+    assert risk.rolling_beta(2 * b, b, 60).iloc[-1] == pytest.approx(2.0)
+
+
+def test_performance_table_shape():
+    rng = np.random.default_rng(1)
+    b = pd.Series(rng.normal(0.0003, 0.01, 500), index=_dates(500))
+    p = 0.5 * b + pd.Series(rng.normal(0, 0.003, 500), index=_dates(500))
+    t = risk.performance_table(p, b, 0.02)
+    assert list(t.columns) == ["Portfolio", "Benchmark"]
+    assert t.loc["Beta", "Benchmark"] == pytest.approx(1.0)
+    assert t.loc["Beta", "Portfolio"] == pytest.approx(0.5, abs=0.05)
+
+
+def test_parametric_es_matches_closed_form():
+    from scipy.stats import norm
+    rng = np.random.default_rng(9)
+    r = pd.Series(rng.normal(0, 0.01, 200_000))
+    es = risk.parametric_es(r, 0.05)
+    assert es == pytest.approx(r.std() * norm.pdf(norm.ppf(0.05)) / 0.05, rel=0.01)
+    assert es > risk.parametric_var(r, 0.05)
