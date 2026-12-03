@@ -192,3 +192,27 @@ def test_constrained_risk_parity_sector_cap():
     cons = opt.Constraints(sector_caps={"Bonds": 0.6}, sectors={"A": "Bonds", "B": "Bonds", "C": "Tech"})
     w = opt.risk_parity(cov, cons=cons)
     assert w["A"] + w["B"] <= 0.6 + 1e-6
+
+
+def test_risk_parity_with_very_differently_scaled_assets():
+    # Regression: the old quasi-Newton solver failed ("ABNORMAL") when a
+    # T-bill-like asset sat next to equities. Coordinate descent is scale-free.
+    vols = np.array([0.20, 0.12, 0.005])
+    corr = np.array([[1, -0.3, 0.1], [-0.3, 1, 0.4], [0.1, 0.4, 1]])
+    cov = pd.DataFrame(np.outer(vols, vols) * corr, index=list("ABC"), columns=list("ABC"))
+    w = opt.risk_parity(cov)
+    rc = w * (cov @ w)
+    assert np.allclose(rc / rc.sum(), 1 / 3, atol=1e-8)
+    assert w.sum() == pytest.approx(1.0)
+
+
+def test_max_sharpe_matches_closed_form_tangency():
+    # Interior solution, so the long-only answer equals Sigma^-1 (mu - rf), normalised.
+    mu = pd.Series([0.08, 0.10, 0.12], index=list("ABC"))
+    vol = np.array([0.15, 0.20, 0.25])
+    corr = np.array([[1, 0.3, 0.2], [0.3, 1, 0.4], [0.2, 0.4, 1]])
+    cov = pd.DataFrame(np.outer(vol, vol) * corr, index=mu.index, columns=mu.index)
+    exact = np.linalg.solve(cov.to_numpy(), mu.to_numpy() - 0.02)
+    exact /= exact.sum()
+    w = opt.max_sharpe(mu, cov, rf=0.02)
+    assert np.allclose(w.to_numpy(), exact, atol=1e-6)

@@ -28,6 +28,6 @@ jobs:
         with:
           python-version: ${{ matrix.python-version }}
           cache: pip
-      - run: pip install -r ${{ matrix.requirements }} ruff
+      - run: pip install -r ${{ matrix.requirements }} ruff scikit-learn
       - run: ruff check .
       - run: pytest -q

@@ -163,7 +163,7 @@ def parametric_es(r: pd.Series, alpha: float = 0.05, horizon_days: int = 1) -> f
 def simulate_portfolio_returns(returns: pd.DataFrame, weights: pd.Series,
                                n_sims: int = 10_000, horizon_days: int = 1,
                                dist: str = "normal", df: int = 5,
-                               seed: int | None = 42) -> np.ndarray:
+                               seed: int | None = 42, block_length: float = 5.0) -> np.ndarray:
     """Monte Carlo portfolio returns over `horizon_days`, one per scenario.
 
     - Asset **log** returns are drawn from a multivariate normal or Student-t
@@ -173,9 +173,14 @@ def simulate_portfolio_returns(returns: pd.DataFrame, weights: pd.Series,
       assumption used for historical VaR, so the two are directly comparable.
     - dist="t" scales a multivariate t to the same covariance; it has fatter
       tails than the normal and is closer to real markets.
+    - dist="bootstrap" resamples whole days of real history in blocks (no
+      distribution assumed at all); see `bootstrap_portfolio_returns`.
     """
+    if dist == "bootstrap":
+        return bootstrap_portfolio_returns(returns, weights, n_sims, horizon_days,
+                                           block_length=block_length, seed=seed)
     if dist not in ("normal", "t"):
-        raise ValueError("dist must be 'normal' or 't'")
+        raise ValueError("dist must be 'normal', 't' or 'bootstrap'")
     if dist == "t" and df <= 2:
         raise ValueError("Student-t needs df > 2 for a finite variance")
     rng = np.random.default_rng(seed)
@@ -194,6 +199,37 @@ def simulate_portfolio_returns(returns: pd.DataFrame, weights: pd.Series,
     asset_simple = np.expm1(mu + z @ chol.T)      # (sims, days, assets), each >= -1
     port_daily = asset_simple @ w                  # constant weights each day
     return np.prod(1 + port_daily, axis=1) - 1
+
+
+def stationary_bootstrap_indices(n_obs: int, n_sims: int, horizon: int, block_length: float,
+                                 rng: np.random.Generator) -> np.ndarray:
+    """Politis & Romano (1994) stationary bootstrap.
+
+    Each path starts at a random day and walks forward through history; at
+    every step it jumps to a new random day with probability 1/block_length.
+    Blocks of consecutive days keep short-term dependence such as volatility
+    clustering, which independent resampling destroys.
+    """
+    idx = np.empty((n_sims, horizon), dtype=np.int64)
+    idx[:, 0] = rng.integers(0, n_obs, n_sims)
+    jump = rng.random((n_sims, horizon)) < 1 / block_length
+    fresh = rng.integers(0, n_obs, (n_sims, horizon))
+    for t in range(1, horizon):
+        idx[:, t] = np.where(jump[:, t], fresh[:, t], (idx[:, t - 1] + 1) % n_obs)
+    return idx
+
+
+def bootstrap_portfolio_returns(returns: pd.DataFrame, weights: pd.Series, n_sims: int = 10_000,
+                                horizon_days: int = 1, block_length: float = 5.0,
+                                seed: int | None = 42) -> np.ndarray:
+    """Simulated horizon returns built from blocks of real historical days.
+    Every asset is resampled on the same days, so cross-asset correlation and
+    fat tails come straight from the data. Constant weights, like the others."""
+    rng = np.random.default_rng(seed)
+    w = weights.reindex(returns.columns).fillna(0.0).to_numpy()
+    port_daily = returns.to_numpy() @ w
+    idx = stationary_bootstrap_indices(len(port_daily), n_sims, horizon_days, block_length, rng)
+    return np.prod(1 + port_daily[idx], axis=1) - 1
 
 
 def quantile_confidence_interval(sims: np.ndarray, alpha: float, level: float = 0.95,
@@ -473,4 +509,42 @@ def var_backtest(r: pd.Series, alpha: float = 0.05, window: int = 250) -> dict:
         "var": forecasts["Historical"], "n_exceptions": hist["Breaches"],
         "expected": hist["Expected"], "exception_rate": hist["Breach rate"],
         "kupiec_pvalue": hist["Kupiec p-value"], "verdict": hist["Verdict"],
+    }
+
+
+# ------------------------------------------------------- factor risk model
+
+def factor_risk_decomposition(asset_returns: pd.DataFrame, factor_returns: pd.DataFrame,
+                              weights: pd.Series) -> dict:
+    """Split portfolio variance into factor (systematic) and specific parts.
+
+    Each asset is regressed on the factors (OLS with intercept):
+        r_i = a_i + B_i . f + e_i
+    Model covariance  Sigma = B Sigma_f B' + D,   D = diag(var(e_i)).
+    Portfolio exposure b = B'w. Contributions (Euler, they sum to the total):
+        factor k: b_k (Sigma_f b)_k        specific: sum_i w_i^2 D_ii
+    """
+    df = pd.concat([asset_returns, factor_returns], axis=1, join="inner").dropna()
+    a_cols, f_cols = list(asset_returns.columns), list(factor_returns.columns)
+    X = np.column_stack([np.ones(len(df)), df[f_cols].to_numpy()])
+    Y = df[a_cols].to_numpy()
+    coef, *_ = np.linalg.lstsq(X, Y, rcond=None)
+    B = coef[1:].T                                    # assets x factors
+    resid = Y - X @ coef
+    D = resid.var(axis=0, ddof=X.shape[1])
+    sigma_f = np.cov(df[f_cols].to_numpy(), rowvar=False, ddof=1).reshape(len(f_cols), len(f_cols))
+    w = weights.reindex(a_cols).fillna(0.0).to_numpy()
+    b = B.T @ w
+    contrib_f = b * (sigma_f @ b)
+    specific = float(np.sum(w ** 2 * D))
+    total = float(contrib_f.sum() + specific)
+    contrib = pd.Series(np.r_[contrib_f, specific], index=f_cols + ["Specific (stock-level)"])
+    r2 = 1 - resid.var(axis=0) / Y.var(axis=0)
+    return {
+        "exposures": pd.Series(b, index=f_cols),
+        "betas": pd.DataFrame(B, index=a_cols, columns=f_cols).assign(r_squared=r2),
+        "variance_contrib": contrib * TRADING_DAYS,
+        "pct_of_variance": contrib / total,
+        "model_vol": float(np.sqrt(total * TRADING_DAYS)),
+        "sample_vol": float((df[a_cols] @ w).std(ddof=1) * np.sqrt(TRADING_DAYS)),
     }

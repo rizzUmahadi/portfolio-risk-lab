@@ -30,3 +30,38 @@ def test_backtest_button():
     at.run()
     assert not at.exception, [e.value for e in at.exception]
     assert not at.error, [e.value for e in at.error]
+
+
+@pytest.mark.parametrize("objective", ["Hierarchical risk parity", "Minimum CVaR", "Black-Litterman",
+                                       "Risk parity"])
+def test_each_new_objective_runs(objective):
+    at = st_testing.AppTest.from_file(APP, default_timeout=180)
+    at.run()
+    next(s for s in at.selectbox if s.label == "Objective").select(objective).run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert not at.error, [e.value for e in at.error]
+
+
+def test_estimator_turnover_and_bootstrap_options():
+    at = st_testing.AppTest.from_file(APP, default_timeout=180)
+    at.run()
+    next(r for r in at.radio if r.label == "Simulated distribution").set_value("bootstrap").run()
+    next(s for s in at.selectbox if s.label == "Covariance estimate").select("lw_identity").run()
+    next(c for c in at.checkbox if c.label == "Limit turnover from current weights").check().run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert not at.error, [e.value for e in at.error]
+    assert any("Turnover from current weights" in c.value for c in at.caption)
+    assert any(m.label == "Sellable in 1 day" for m in at.metric)
+    assert any("factor model" in m.value for m in at.markdown)
+
+
+def test_backtest_with_new_strategies_and_turnover_cap():
+    at = st_testing.AppTest.from_file(APP, default_timeout=300)
+    at.run()
+    next(m for m in at.multiselect if m.label == "Strategies").set_value(
+        ["Fixed weights", "Hierarchical risk parity", "Minimum CVaR"]).run()
+    next(s for s in at.slider if s.label == "Max turnover per rebalance").set_value(0.2).run()
+    next(b for b in at.button if b.label == "Run backtest").click()
+    at.run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert not at.error, [e.value for e in at.error]

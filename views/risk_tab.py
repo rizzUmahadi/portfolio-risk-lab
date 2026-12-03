@@ -9,9 +9,13 @@ import plotly.graph_objects as go
 import streamlit as st
 
 from riskkit import risk
+from riskkit.data import RATES_TICKER
 from riskkit.insights import portfolio_insights
-from ui import DIVERGING, LOSS, NEUTRAL, C, fmt, insight_box, num, pct, show, style_fig, usd
+from ui import DIVERGING, LOSS, NEUTRAL, C, fmt, insight_box, num, pct, show, style_fig, text_table, usd
+from views.cache import cached_factor_risk, cached_liquidity, load_volumes
 from views.context import Context
+
+MC_SHORT = {"t": "Student-t", "normal": "normal", "bootstrap": "block bootstrap"}
 
 
 def render(ctx: Context) -> dict:
@@ -120,6 +124,8 @@ def render(ctx: Context) -> dict:
                 f'diversification ratio <b>{rep["diversification_ratio"]:.2f}</b> '
                 '(1.0 = no diversification benefit).</div>', unsafe_allow_html=True)
 
+    factor_out = _factor_section(ctx)
+
     # ----------------------------------------------------------- VaR
     st.subheader("Value at Risk")
     c1, c2 = st.columns(2)
@@ -145,7 +151,7 @@ def render(ctx: Context) -> dict:
         "Expected shortfall": [rep["hist_es"], rep["param_es"], rep["mc_es"]],
         "Simulation 95% CI": ["–", "–", f"{usd(ci_lo * portfolio_value)} to {usd(ci_hi * portfolio_value)}"],
     }, index=["Historical", "Parametric (normal)",
-              f"Monte Carlo ({'Student-t' if mc_dist == 't' else 'normal'})"])
+              f"Monte Carlo ({MC_SHORT[mc_dist]})"])
     var_tbl["VaR ($)"] = var_tbl["VaR"] * portfolio_value
     var_tbl["Expected shortfall ($)"] = var_tbl["Expected shortfall"] * portfolio_value
     var_tbl = var_tbl[["VaR", "VaR ($)", "Expected shortfall", "Expected shortfall ($)", "Simulation 95% CI"]]
@@ -211,6 +217,8 @@ def render(ctx: Context) -> dict:
     fig.update_layout(showlegend=False)
     show(style_fig(fig, 300, title=f"Rolling 6-month beta vs {benchmark}"), c2)
 
+    liq_out = _liquidity_section(ctx)
+
     st.subheader("Holdings")
     per = pd.DataFrame({
         "Sector": pd.Series(sectors), "Weight": weights, "Value": weights * portfolio_value,
@@ -221,10 +229,85 @@ def render(ctx: Context) -> dict:
     st.dataframe(per, width="stretch", column_config={
         "Weight": st.column_config.ProgressColumn(format="percent", min_value=0, max_value=1),
         "Share of risk": st.column_config.ProgressColumn(format="percent", min_value=0, max_value=1),
-        "Value": st.column_config.NumberColumn(format="$%.0f"),
+        "Value": st.column_config.NumberColumn(format="dollar"),
         "Volatility": st.column_config.NumberColumn(format="percent"),
         f"Beta vs {benchmark}": st.column_config.NumberColumn(format="%.2f"),
         "Marginal risk": st.column_config.NumberColumn(
             format="%.3f", help="How much portfolio volatility rises per extra unit of weight."),
     })
-    return {"per": per, "var_tbl": var_tbl}
+    return {"per": per, "var_tbl": var_tbl, "factor": factor_out, "liquidity": liq_out}
+
+
+def _small_pct(v: float) -> str:
+    if not np.isfinite(v):
+        return "–"
+    return "<0.01%" if 0 < v < 1e-4 else f"{v:.2%}"
+
+
+def _factor_section(ctx: Context) -> pd.DataFrame | None:
+    """Split the portfolio's variance into market, rates and stock-specific parts."""
+    rets = ctx.rep["returns"]
+    mkt = ctx.prices_all[ctx.benchmark].pct_change(fill_method=None)
+    dy = ctx.prices_all[RATES_TICKER].diff()
+    mkt_name, rate_name = f"Market ({ctx.benchmark})", "Rates (10y yield, per pp)"
+    factors = pd.DataFrame({mkt_name: mkt, rate_name: dy}).reindex(rets.index)
+    if factors.dropna().shape[0] < 60:
+        return None
+    fr = cached_factor_risk(rets, factors, ctx.weights)
+
+    st.markdown("##### Which forces drive the risk? (factor model)")
+    c1, c2 = st.columns([3, 2])
+    pv = fr["pct_of_variance"]
+    fig = go.Figure(go.Bar(x=pv.values, y=pv.index, orientation="h",
+                           marker_color=[C[0], C[2], NEUTRAL][: len(pv)],
+                           hovertemplate="%{y}: %{x:.1%} of variance<extra></extra>"))
+    fig.update_layout(xaxis_tickformat=".0%", showlegend=False, yaxis_autorange="reversed")
+    show(style_fig(fig, 240, title="Share of portfolio variance", hover="closest"), c1)
+    ex = fr["exposures"]
+    c2.metric(f"Market beta (vs {ctx.benchmark})", num(ex[mkt_name]))
+    c2.metric("Rate sensitivity", f"{ex[rate_name] * 100:+.2f}% per +1pp",
+              help="Portfolio move for a one-percentage-point rise in the 10-year Treasury yield, "
+                   "holding the market constant. Bond-heavy portfolios are negative.")
+    st.caption(f"Each holding is regressed on daily market returns and daily changes in the 10-year yield. "
+               f"Variance shares come from the fitted model (vol {pct(fr['model_vol'])}, vs "
+               f"{pct(fr['sample_vol'])} measured directly). A negative share means that factor offsets "
+               f"risk from the others. Specific risk is what diversification across more names removes.")
+    return pd.DataFrame({"Share of variance": pv, "Exposure": ex})
+
+
+def _liquidity_section(ctx: Context) -> pd.DataFrame | None:
+    st.subheader("Liquidity: how fast could you sell?")
+    l1, l2 = st.columns(2)
+    size = l1.number_input("Portfolio size for this analysis ($)", 1e4, 1e12, float(ctx.portfolio_value),
+                           step=1e6, format="%.0f", key="liq_size",
+                           help="Liquidity depends on size. Try $1,000,000,000 to see what an "
+                                "institutional fund faces with the same mix.")
+    part = l2.slider("Max share of daily volume you trade", 0.05, 0.50, 0.20, 0.05, format="%.2f",
+                     key="liq_part", help="Desks usually stay under 10-25% of volume to limit impact.")
+    start = (ctx.asset_prices.index[-1] - pd.Timedelta(days=150)).strftime("%Y-%m-%d")
+    try:
+        vols = load_volumes(tuple(ctx.tickers), start, ctx.prices_all[ctx.tickers], ctx.used)
+        liq = cached_liquidity(ctx.weights, size, ctx.prices_all[ctx.tickers].loc[start:], vols, part)
+    except Exception as e:  # volume feed is optional; the rest of the app must still work
+        st.info(f"Volume data isn't available right now, so liquidity can't be measured ({e}).")
+        return None
+    k = st.columns(4)
+    k[0].metric("Sellable in 1 day", pct(liq["liquidated"][1], 0))
+    k[1].metric("Sellable in 5 days", pct(liq["liquidated"][5], 0))
+    days_all = liq["days_all"]
+    k[2].metric("Days to sell everything", "never" if not np.isfinite(days_all) else
+                ("under 1" if liq["table"]["Days to liquidate"].max() < 1 else f"{days_all:,.0f}"))
+    k[3].metric("Estimated impact cost", usd(liq["total_impact"]),
+                f"{liq['total_impact'] / size * 1e4:.1f} bps of the portfolio", delta_color="off",
+                delta_arrow="off")
+    tbl = liq["table"].sort_values("Days to liquidate", ascending=False)
+    view, cfg = text_table(tbl.drop(columns=["Daily vol"]), {
+        "Position $": "${:,.0f}", "ADV $": "${:,.0f}", "% of ADV": _small_pct,
+        "Days to liquidate": lambda v: "never" if not np.isfinite(v) else ("<0.01" if v < 0.01 else f"{v:,.2f}"), "Impact (bps)": "{:,.2f}", "Impact $": "${:,.0f}"})
+    st.dataframe(view, width="stretch", column_config=cfg)
+    st.caption("ADV = average daily traded value over the last 60 days. Impact uses the square-root law "
+               "(cost ≈ daily volatility × √(order ÷ ADV)), an empirical rule that is reliable to about "
+               "a factor of two, so treat the dollar figure as an order of magnitude. Bid-ask spread and "
+               "fees are not included." + (" Volumes here are synthetic, like the prices." if
+                                           ctx.used == "sample" else ""))
+    return tbl

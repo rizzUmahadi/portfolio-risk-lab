@@ -11,8 +11,11 @@ from riskkit import backtest as bt
 from riskkit import optimize as opt
 from riskkit import risk
 from ui import NEUTRAL, C, fmt, num, pct, show, style_fig, text_table, usd, usd_signed
-from views.cache import cached_optimize
+from views.cache import OBJECTIVES, cached_optimize
 from views.context import Context
+
+COV_LABELS = {"lw_cc": "Ledoit-Wolf (constant correlation)", "lw_identity": "Ledoit-Wolf (identity)",
+              "sample": "Sample + manual shrinkage"}
 
 
 def render(ctx: Context) -> dict:
@@ -30,40 +33,103 @@ def render(ctx: Context) -> dict:
 
     st.subheader("1 · Find a better mix")
     o1, o2, o3 = st.columns(3)
-    method = o1.selectbox("Objective", ["Max Sharpe", "Minimum variance", "Target volatility", "Risk parity"],
-                          help="Max Sharpe: best return per unit of risk. Minimum variance: lowest risk. "
-                               "Target volatility: most return at a chosen risk. Risk parity: equal risk "
-                               "from every holding.")
+    method = o1.selectbox("Objective", OBJECTIVES, help=(
+        "Max Sharpe: best return per unit of risk. Minimum variance: lowest risk. Target volatility: "
+        "most return at a chosen risk. Risk parity: equal risk from every holding. Hierarchical risk "
+        "parity: clusters similar assets first, never inverts the covariance matrix. Minimum CVaR: "
+        "smallest average loss on the worst days. Black-Litterman: Max Sharpe on returns that blend "
+        "market equilibrium with your own views."))
     target_vol = o1.slider("Target volatility", 0.03, 0.40, 0.12, 0.01, format="%.2f",
                            disabled=method != "Target volatility")
     default_cap = float(min(1.0, max(0.35, np.ceil(1.5 / len(tickers) * 20) / 20)))
     max_w = o2.slider("Max weight per holding", 0.05, 1.0, default_cap, 0.05,
                       format="%.2f")
     min_w = o2.slider("Min weight per holding", 0.0, 0.2, 0.0, 0.01, format="%.2f")
-    shrink = o3.slider("Covariance shrinkage", 0.0, 1.0, 0.2, 0.05,
+    cov_method = o3.selectbox("Covariance estimate", list(COV_LABELS), format_func=COV_LABELS.get,
+                              help="Ledoit-Wolf picks the shrinkage amount from the data, so it's "
+                                   "the least arbitrary choice. Sample lets you set it by hand.")
+    shrink = o3.slider("Manual shrinkage", 0.0, 1.0, 0.2, 0.05, disabled=cov_method != "sample",
                        help="Blend correlations toward zero. Reduces overreaction to noisy estimates.")
     mu_method = o3.radio("Expected returns", ["historical", "equal"], horizontal=True,
-                         format_func=lambda m: "Past average" if m == "historical" else "Same for all")
+                         format_func=lambda m: "Past average" if m == "historical" else "Same for all",
+                         disabled=method == "Black-Litterman")
+    if cov_method != "sample":
+        shrink = 0.0
 
     sector_list = sorted(set(sectors.values()))
-    with st.expander("Sector caps (e.g. Tech under 30%)"):
-        caps_df = st.data_editor(pd.DataFrame({"Sector": sector_list, "Max %": [100] * len(sector_list)}),
+    with st.expander("Sector caps and turnover limit"):
+        e1, e2 = st.columns([3, 2])
+        caps_df = e1.data_editor(pd.DataFrame({"Sector": sector_list, "Max %": [100] * len(sector_list)}),
                                  hide_index=True, key=f"caps_{'-'.join(sector_list)}", disabled=["Sector"])
+        limit_turnover = e2.checkbox("Limit turnover from current weights")
+        max_turnover = e2.slider("Max one-way turnover", 0.01, 1.0, 0.20, 0.01, format="%.2f",
+                                 disabled=not limit_turnover,
+                                 help="Half the sum of absolute weight changes. 0.20 means at most 20% "
+                                      "of the portfolio changes hands.")
+        if not limit_turnover:
+            max_turnover = None
     sector_caps = {row["Sector"]: row["Max %"] / 100 for _, row in caps_df.iterrows() if row["Max %"] < 100}
     cons = opt.Constraints(min_weight=min_w, max_weight=max_w, sector_caps=sector_caps, sectors=sectors)
+
+    views_t: tuple = ()
+    risk_aversion = 2.5
+    if method == "Black-Litterman":
+        with st.container(border=True):
+            st.markdown("**Your views.** The prior is the set of returns that would make your *current* mix "
+                        "the optimal one (reverse optimisation). Each view pulls those returns toward your "
+                        "opinion, more strongly the higher its confidence.")
+            v1, v2 = st.columns([3, 1])
+            risk_aversion = v2.slider("Risk aversion (δ)", 1.0, 5.0, 2.5, 0.25,
+                                      help="Scales the implied returns. 2.5 is the usual market estimate.")
+            default_views = pd.DataFrame({"Asset": [tickers[0]], "Versus": [None], "View %": [8.0],
+                                          "Confidence %": [50]})
+            views_df = v1.data_editor(
+                default_views, num_rows="dynamic", hide_index=True, key=f"bl_{'-'.join(tickers)}",
+                column_config={
+                    "Asset": st.column_config.SelectboxColumn(options=tickers, required=True),
+                    "Versus": st.column_config.SelectboxColumn(
+                        options=tickers, help="Optional. Set it for a relative view: Asset beats Versus "
+                                              "by View % a year."),
+                    "View %": st.column_config.NumberColumn(help="Expected annual return (or out-"
+                                                                 "performance for a relative view).",
+                                                            format="%.1f"),
+                    "Confidence %": st.column_config.NumberColumn(min_value=1, max_value=100, format="%d"),
+                })
+            rows = views_df.dropna(subset=["Asset", "View %"])
+            views_t = tuple(
+                (r["Asset"], r["Versus"] if isinstance(r["Versus"], str) and r["Versus"] != r["Asset"] else "",
+                 float(r["View %"]) / 100, float(np.clip(r.get("Confidence %") or 50, 1, 100)) / 100)
+                for _, r in rows.iterrows())
 
     try:
         w_opt, frontier, mu, cov = cached_optimize(
             rep["returns"], method, target_vol, min_w, max_w, tuple(sorted(sector_caps.items())),
-            tuple(sorted(sectors.items())), shrink, mu_method, rf)
+            tuple(sorted(sectors.items())), shrink, mu_method, rf, cov_method, max_turnover,
+            tuple(weights.items()), views_t, risk_aversion, ctx.alpha)
     except ValueError as e:
         st.error(str(e))
         return {"comp": None, "trades": None, "bt_key": None}
     if method == "Risk parity":
         err = opt.risk_parity_error(w_opt, cov)
         if err > 0.005:
-            st.caption(f"The caps make exact risk parity impossible. This is the closest feasible mix: "
-                       f"every holding's risk share is within {err:.1%} of equal.")
+            st.caption(f"The constraints make exact risk parity impossible. This is the closest feasible "
+                       f"mix: every holding's risk share is within {err:.1%} of equal.")
+    if method == "Minimum CVaR":
+        hist_r = rep["returns"]
+        cv_cur = opt.ru_cvar(hist_r.to_numpy() @ weights.reindex(hist_r.columns).to_numpy(), ctx.alpha)
+        cv_opt = opt.ru_cvar(hist_r.to_numpy() @ w_opt.to_numpy(), ctx.alpha)
+        st.caption(f"Historical 1-day CVaR at {ctx.confidence:.0%}: {pct(cv_cur, 2)} now, "
+                   f"{pct(cv_opt, 2)} for the suggested mix.")
+    if method == "Black-Litterman":
+        ref = weights.reindex(cov.index)
+        pi = opt.implied_returns(cov, ref / ref.sum(), risk_aversion, rf)
+        bl_tbl = pd.DataFrame({"Implied (prior)": pi, "After your views": mu,
+                               "Past average": rep["returns"].mean() * 252})
+        bl_view, bl_cfg = text_table(bl_tbl, dict.fromkeys(bl_tbl.columns, "{:.2%}"))
+        st.dataframe(bl_view, width="stretch", column_config=bl_cfg)
+    if max_turnover is not None:
+        st.caption(f"Turnover from current weights: {pct(opt.turnover(w_opt, weights))} "
+                   f"(limit {pct(max_turnover, 0)}).")
 
     s_cur = opt.portfolio_stats(weights, mu, cov, rf)
     s_opt = opt.portfolio_stats(w_opt, mu, cov, rf)
@@ -157,9 +223,13 @@ def render(ctx: Context) -> dict:
     bt_cost = b2.number_input("Cost per trade (bps)", 0.0, 200.0, 10.0, 1.0, key="bt_cost")
     show_insample = b3.checkbox("Show best fixed mix in hindsight", value=True)
     bt_years = b3.slider("Backtest years", 3, 18, min(10, lookback_years + 5))
+    bt_turn = b2.slider("Max turnover per rebalance", 0.05, 1.0, 1.0, 0.05, format="%.2f",
+                        help="1.00 = no limit. Below that, each rebalance only moves part of the way "
+                             "toward the new target, which cuts costs but lags the model.")
 
     bt_key = (tuple(tickers), tuple(weights.round(4)), tuple(strategies), freq_label, bt_cost, show_insample,
-              bt_years, method, max_w, min_w, shrink, target_vol, tuple(sorted(sector_caps.items())), used, rf)
+              bt_years, method, max_w, min_w, shrink, target_vol, tuple(sorted(sector_caps.items())), used, rf,
+              cov_method, bt_turn)
     run_now = st.button("Run backtest", type="primary", icon=":material/play_arrow:")
     if not run_now and st.session_state.get("bt_key") == bt_key:
         show(st.session_state["bt_fig"])
@@ -192,24 +262,25 @@ def render(ctx: Context) -> dict:
                 with st.spinner("Running walk-forward backtests..."):
                     for name in strategies:
                         base = bt.strategy(name, fixed_weights=weights, cons=cons, shrinkage=shrink,
-                                           target_vol=target_vol)
+                                           target_vol=target_vol, cov_method=cov_method)
                         promised = []
 
                         def fn(hist, base=base, promised=promised):
                             # what the optimizer expected, judged on its own training window
                             w_ = base(hist)
-                            mu_h, cov_h = opt.estimate_inputs(hist, shrink)
+                            mu_h, cov_h = opt.estimate_inputs(hist, shrink, cov_method=cov_method)
                             promised.append(opt.portfolio_stats(w_, mu_h, cov_h, rf)["sharpe"])
                             return w_
 
-                        res_net = bt.run_backtest(bt_prices, fn, freq, cost_bps=bt_cost)
+                        cap = bt_turn if bt_turn < 1 else None
+                        res_net = bt.run_backtest(bt_prices, fn, freq, cost_bps=bt_cost, max_turnover=cap)
                         n_promised = len(promised)
-                        res_gross = bt.run_backtest(bt_prices, fn, freq, cost_bps=0)
+                        res_gross = bt.run_backtest(bt_prices, fn, freq, cost_bps=0, max_turnover=cap)
                         record(name, res_net, res_gross, promised[:n_promised])
                     if show_insample:
                         # look-ahead on purpose: estimated on exactly the days being tested
                         test_rets = bt_prices.pct_change().dropna().iloc[252:]
-                        mu_f, cov_f = opt.estimate_inputs(test_rets, shrink)
+                        mu_f, cov_f = opt.estimate_inputs(test_rets, shrink, cov_method=cov_method)
                         w_hindsight = opt.max_sharpe(mu_f, cov_f, cons, rf=rf)
                         record("Best fixed mix in hindsight",
                                bt.run_backtest(bt_prices, lambda h_: w_hindsight, freq, cost_bps=bt_cost))

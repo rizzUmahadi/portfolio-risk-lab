@@ -28,6 +28,7 @@ def build_report(ctx: Context, risk_out: dict, opt_out: dict, stress_out: dict) 
         "Data coverage": ctx.coverage, "Correlation": rep["corr"], "VaR methods": risk_out.get("var_tbl"),
         "VaR backtest": ctx.var_bt["table"], "Optimizer": opt_out.get("comp"),
         "Rebalance trades": opt_out.get("trades"), "Stress - historical": stress_out.get("hist"),
+        "Factor risk": risk_out.get("factor"), "Liquidity": risk_out.get("liquidity"),
         "Stress - custom": stress_out.get("custom"), "Factor betas": stress_out.get("betas"),
         "Daily returns": pd.DataFrame({"Portfolio": rep["portfolio_returns"],
                                        ctx.benchmark: rep["benchmark_returns"]}),

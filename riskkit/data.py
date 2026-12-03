@@ -63,8 +63,8 @@ def sector_of(ticker: str) -> str:
 
 # --------------------------------------------------------------------------- cache
 
-def _cache_path(tickers: list[str], start: str, end: str | None) -> Path:
-    key = "|".join(sorted(tickers)) + f"|{start}|{end}"
+def _cache_path(tickers: list[str], start: str, end: str | None, kind: str = "close") -> Path:
+    key = "|".join(sorted(tickers)) + f"|{start}|{end}" + ("" if kind == "close" else f"|{kind}")
     return CACHE_DIR / f"{hashlib.sha1(key.encode()).hexdigest()[:16]}.pkl"
 
 
@@ -116,6 +116,31 @@ def download_prices(tickers: list[str], start: str, end: str | None = None) -> p
     return prices
 
 
+def download_volumes(tickers: list[str], start: str, end: str | None = None) -> pd.DataFrame:
+    """Daily share volume from Yahoo Finance (split-adjusted, cached on disk)."""
+    tickers = sorted({t.upper().strip() for t in tickers if t and t.strip()})
+    path = _cache_path(tickers, start, end, kind="volume")
+    cached = _read_cache(path)
+    if cached is not None:
+        return cached
+
+    import yfinance as yf
+
+    raw = yf.download(tickers, start=start, end=end, auto_adjust=True,
+                      progress=False, threads=True)
+    if raw is None or raw.empty:
+        raise RuntimeError(f"No volume data returned from Yahoo Finance for {tickers}")
+    if isinstance(raw.columns, pd.MultiIndex):
+        vol = raw["Volume"]
+    else:
+        vol = raw[["Volume"]].rename(columns={"Volume": tickers[0]})
+    vol = vol.reindex(columns=tickers)
+    vol.index = pd.to_datetime(vol.index).tz_localize(None)
+    vol = vol.dropna(how="all")
+    _write_cache(path, vol)
+    return vol
+
+
 # --------------------------------------------------------------------- sample data
 
 def _seed_for(name: str) -> int:
@@ -151,8 +176,14 @@ def sample_prices(tickers: list[str], start: str, end: str | None = None,
     regime("2022-01-03", "2022-10-12", -0.0018, 0.015, 0.015)    # rate hikes: both down
 
     mkt = drift + vol * rng.standard_normal(n)
-    yld = 4.0 + np.cumsum(yld_move)
-    yld = np.clip(yld, 0.3, 8.0)
+    # Mean-reverting yield (discrete Ornstein-Uhlenbeck around 3.5%), so it doesn't
+    # wander to a floor and sit there, which would leave no rate moves to measure.
+    yld = np.empty(n)
+    level = 4.0
+    for i in range(n):
+        level += 0.003 * (3.5 - level) + yld_move[i]
+        level = max(level, 0.1)
+        yld[i] = level
     dy = np.diff(yld, prepend=yld[0])
 
     out = {}
@@ -170,6 +201,39 @@ def sample_prices(tickers: list[str], start: str, end: str | None = None,
         r = alpha + beta * mkt + rate_sens * dy + idio * r_rng.standard_normal(n)
         out[t] = 100 * np.cumprod(1 + r)
     return pd.DataFrame(out, index=idx)
+
+
+# Typical daily dollar volume by sector, for the offline sample only.
+_SAMPLE_DOLLAR_ADV = {
+    "Tech": 8e9, "Consumer": 4e9, "Financials": 2e9, "Energy": 1.5e9, "Healthcare": 1.2e9,
+    "Staples": 1e9, "Equity ETF": 2e10, "Bonds": 1.5e9, "Commodities": 1e9,
+    "Real Estate": 4e8, "Other": 5e8,
+}
+
+
+def sample_volumes(prices: pd.DataFrame, seed: int = 7) -> pd.DataFrame:
+    """Deterministic synthetic share volumes matching `prices` (not real data).
+    Dollar volume is lognormal around a sector level and rises on big-move days."""
+    out = {}
+    for t in prices.columns:
+        if t.upper() == RATES_TICKER:
+            continue
+        p = prices[t]
+        rng = np.random.default_rng(_seed_for(t.upper() + "vol") ^ seed)
+        base = _SAMPLE_DOLLAR_ADV[sector_of(t)] * np.exp(rng.normal(0, 0.3))
+        move = p.pct_change().abs().fillna(0).to_numpy()
+        dollars = base * np.exp(rng.normal(-0.08, 0.4, len(p))) * (1 + 20 * move)
+        out[t] = np.where(p.notna(), np.round(dollars / p.to_numpy()), np.nan)
+    return pd.DataFrame(out, index=prices.index)
+
+
+def get_volumes(tickers: list[str], start: str, prices: pd.DataFrame,
+                source: str) -> pd.DataFrame:
+    """Share volumes for the same source the prices came from ('live' or 'sample')."""
+    tickers = [t.upper().strip() for t in tickers if t and t.strip()]
+    if source == "sample":
+        return sample_volumes(prices[tickers].loc[start:])
+    return download_volumes(tickers, start)
 
 
 # ------------------------------------------------------------------------- facade

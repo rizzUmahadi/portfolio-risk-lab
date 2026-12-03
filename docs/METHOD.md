@@ -17,16 +17,25 @@ All metrics use **simple daily returns** of adjusted close prices (dividends inc
 | **Historical VaR** | `−quantile(past returns, 5%)` | "On the worst 5% of past days, we lost at least this much." Uses no distribution assumption. Multi-day VaR uses overlapping compounded windows, not √time scaling. |
 | **Parametric VaR** | `−(μ + σ·z₀.₀₅)` | The textbook bell-curve answer. Shown as a baseline: it usually understates real tail risk. |
 | **Monte Carlo VaR** | Simulate N scenarios of daily asset **log** returns from their historical mean and covariance (normal, or Student-t scaled to the same covariance). Convert with `eˣ − 1`, so no asset can lose more than 100%. Compound the constant-weight portfolio over the horizon and take the 5% quantile. A batch-means 95% confidence interval shows the simulation noise. | Can explore scenarios that never happened. Only as good as its assumed distribution. |
+| **Bootstrap VaR** | Stationary block bootstrap (Politis & Romano 1994): build each scenario by stitching together blocks of *real* past days, with random block lengths averaging 5 days. Whole days are drawn, so cross-asset correlation is kept. | No distribution assumed. Keeps fat tails, skew and short-run volatility clustering. Can't produce a day worse than the worst one in the sample. |
 | **Expected shortfall (CVaR)** | Average loss on days worse than the VaR | Answers "when it's bad, how bad?" Regulators (Basel FRTB) moved from VaR to ES for this reason. |
+| **Factor risk** | Each holding is regressed (OLS) on two factors: market returns and daily changes in the 10-year Treasury yield. Model covariance `Σ = B Σ_f Bᵀ + D`. Portfolio exposure `b = Bᵀw`; factor k contributes `b_k (Σ_f b)_k` and stock-specific risk `Σ wᵢ² Dᵢᵢ`. The parts add up to total variance. | How much of the risk is "the market", how much is interest rates, and how much is specific to the names you picked (the part diversification removes). |
 | **Risk contribution** | `RCᵢ = wᵢ (Σw)ᵢ / σ_p`, and `Σ RCᵢ = σ_p` | Euler decomposition: which holding is responsible for how much of the volatility. A 10% position can be 30%+ of the risk. |
 
 ### Optimizer
 
-- **Inputs.** Expected returns `μ` = average past return × 252; covariance `Σ` = sample covariance × 252, optionally *shrunk* toward its diagonal: `Σ* = (1−δ)Σ + δ·diag(Σ)`.
+- **Inputs.** Expected returns `μ` = average past return × 252. Covariance `Σ` × 252 from one of three estimators:
+  - **Ledoit-Wolf, constant correlation** (default; Ledoit & Wolf 2004, "Honey, I shrunk the sample covariance matrix"): shrinks the sample matrix toward a matrix with every pairwise correlation equal to the average, with the shrinkage amount chosen from the data to minimise expected estimation error.
+  - **Ledoit-Wolf, identity** (Ledoit & Wolf 2004, JMVA): shrinks toward a scaled identity. Tested against scikit-learn's implementation to 1e-10.
+  - **Sample with manual shrinkage**: `Σ* = (1−δ)Σ + δ·diag(Σ)` with δ chosen by the user.
 - **Minimum variance.** `min wᵀΣw` subject to `Σw = 1` and the caps.
 - **Target volatility.** `max μᵀw` subject to `wᵀΣw ≤ σ²_target` and the caps (a convex second-order cone problem, solved with cvxpy).
-- **Max Sharpe.** Found by tracing the constrained efficient frontier and picking the highest `μᵀw / σ`. (The standard convex reformulation doesn't hold under sector caps, so we scan.)
-- **Risk parity.** Each holding contributes the same share of risk. Solved as the convex problem `min ½wᵀΣw − Σ bᵢ log wᵢ` (Spinu 2013), then rescaled. Custom risk budgets `bᵢ` are supported. If weight or sector caps make exact parity impossible, it finds the feasible portfolio whose risk shares are closest to the budgets (least squares with SLSQP), then projects it exactly onto the constraints. The app reports the remaining gap.
+- **Max Sharpe.** The standard convex reformulation doesn't hold under sector caps, so it scans the constrained efficient frontier, then refines between the best point's neighbours with a bounded scalar search. The refinement is exact: the frontier's volatility is convex in the target return, so the Sharpe ratio along it has a single peak. A unit test matches the closed-form tangency portfolio to 1e-6.
+- **Risk parity.** Each holding contributes the same share of risk. Solved as the convex problem `min ½wᵀΣw − Σ bᵢ log wᵢ` (Spinu 2013), then rescaled, using cyclical coordinate descent (Griveau-Billion, Richard & Roncalli 2013). Each coordinate step solves a quadratic exactly, so it converges even when assets have wildly different volatilities (T-bills next to single stocks), where a generic solver failed. Custom risk budgets `bᵢ` are supported. If weight or sector caps make exact parity impossible, it finds the feasible portfolio whose risk shares are closest to the budgets (least squares with SLSQP), then projects it exactly onto the constraints. The app reports the remaining gap.
+- **Hierarchical risk parity** (López de Prado 2016). Cluster assets by correlation distance `√((1−ρ)/2)`, reorder, then split the list in halves recursively, giving each half weight in inverse proportion to its variance. It never inverts `Σ`, so it stays stable when assets are highly correlated. HRP has no notion of caps, so the result is projected onto the nearest portfolio (least squares) that satisfies them.
+- **Minimum CVaR** (Rockafellar & Uryasev 2000). Minimise the average loss on the worst α of historical days. With scenarios `r_s` this is the linear programme `min z + 1/(αS) Σ u_s` subject to `u_s ≥ −r_sᵀw − z`, `u_s ≥ 0`. Unlike variance, it ignores upside swings and only looks at the tail.
+- **Black-Litterman** (Black & Litterman 1992; He & Litterman 1999). The prior `π = r_f + δΣw_ref` is the set of returns that makes a reference portfolio optimal. We use your current mix, since market-cap weights aren't available for an arbitrary list of tickers. Views `Pμ = Q` (absolute, or "A beats B by x%") are blended in with `μ = π + τΣPᵀ(PτΣPᵀ + Ω)⁻¹(Q − Pπ)`, `τ = 0.05`. Each view's uncertainty comes from its confidence c: `Ω_kk = (1−c)/c · (PτΣPᵀ)_kk`, so 100% confidence makes the view hold exactly and 50% weighs it equally with the prior. The posterior then goes into Max Sharpe.
+- **Turnover limit.** `½ Σ|wᵢ − w_currentᵢ| ≤ cap`, added as a convex constraint, so the optimizer finds the best portfolio within reach rather than trimming a solution afterwards.
 - **Constraints.** Long only, min/max weight per holding, and max weight per sector. Infeasible combinations (e.g. 3 assets with a 20% cap) are caught with a clear message.
 
 ### Rebalancer
@@ -42,9 +51,19 @@ Guarantees (tested on 200 random portfolios):
 
 - **Walk-forward.** On each rebalance date the strategy sees exactly the previous 252 trading days, strictly before that date. If there isn't enough history for a full training window, the backtest stops with an error rather than silently training on less. Unit tests check both rules.
 - **Same constraints everywhere.** Weight and sector caps apply to every optimizing strategy, including risk parity.
+- **Strategies.** Fixed weights, equal weight, minimum variance, risk parity, HRP, minimum CVaR, Max Sharpe and target volatility, each re-estimated on its own trailing window with the covariance estimator selected above.
+- **Turnover cap.** If moving all the way to the new target would trade more than the cap, the portfolio moves only part of the way: `w + k(target − w)` with k set so turnover equals the cap. It cuts costs at the price of lagging the model.
 - **Drift.** Between rebalances, weights move with prices; they are not reset daily.
 - **Costs.** Every trade, including the first purchase, pays `cost_bps` on the amount traded. The table shows the *cost drag*: CAGR with zero costs minus CAGR with costs.
-- **In-sample comparison.** The dotted "cheat" line uses Max Sharpe weights computed on the *whole* backtest period. That is look-ahead bias, and the gap between it and the walk-forward line shows how much a naive backtest flatters itself.
+- **Hindsight comparison.** The dotted line is the best *fixed* mix (Max Sharpe) estimated on exactly the test period, which is look-ahead bias on purpose. It shows what a naive backtest would claim.
+- **Promised vs delivered.** Each time an optimizer runs, the Sharpe ratio it expects on its own training window is recorded. The table shows the average of these next to the Sharpe it actually delivered on the following, unseen months. The gap is estimation error and overfitting.
+
+### Liquidity
+
+- **ADV** = average daily traded value (price × shares) over the last 60 trading days.
+- **Days to liquidate** = position ÷ (participation × ADV). Participation is the share of each day's volume you're willing to be (default 20%). Selling more than that moves the price against you.
+- **Market impact** uses the square-root law, `cost ≈ Y · σ_daily · √(Q / ADV)` with Y = 1 (Torre 1997; Almgren et al. 2005; Tóth et al. 2011). It is an empirical regularity that holds across markets but is only accurate to about a factor of two, so the app labels the result as an estimate. Spread and fees are not included.
+- Liquidity depends on size, so the app lets you scale the portfolio (try $1bn) without changing anything else.
 
 ### Stress tests
 
@@ -59,8 +78,9 @@ Guarantees (tested on 200 random portfolios):
 3. **Normal distributions understate crashes.** Daily equity returns have fat tails. Compare the parametric VaR with the historical one, or switch the Monte Carlo to Student-t.
 4. **Mean-variance is an "error maximiser".** Expected returns estimated from history are extremely noisy, and the optimizer leans hardest on the assets whose estimates are most overstated. Without constraints it often puts nearly everything in one asset (a unit test demonstrates this). Weight caps, sector caps, shrinkage, or ignoring expected returns entirely (minimum variance, risk parity) all reduce the damage.
 5. **Backtests mislead.** They mislead through look-ahead bias (using information you wouldn't have had), overfitting (trying many settings and reporting the best), survivorship bias (today's tickers are the companies that survived), and ignoring costs, taxes and slippage. This app avoids look-ahead and charges costs, but it can't fix survivorship bias or your own parameter-tweaking.
-6. **Stress tests are linear.** The custom-scenario model is first order. Options, credit spreads, liquidity and correlation breakdowns aren't modelled. Historical replays capture those effects, but only for crises that already happened.
-7. **Data quality.** Yahoo Finance data is free and unofficial. It's fine for a portfolio project, but a production system would use a vendor feed with corporate-action handling.
+6. **Liquidity numbers are estimates.** The square-root impact law is accurate to about a factor of two, and volume in a crisis can be a fraction of its 60-day average, exactly when you'd need to sell.
+7. **Stress tests are linear.** The custom-scenario model is first order. Options, credit spreads, liquidity and correlation breakdowns aren't modelled. Historical replays capture those effects, but only for crises that already happened.
+8. **Data quality.** Yahoo Finance data is free and unofficial. It's fine for a portfolio project, but a production system would use a vendor feed with corporate-action handling.
 
 ## Model validation
 
@@ -85,7 +105,7 @@ Note: at 95% confidence a unit-variance Student-t quantile (−1.56) is actually
 
 ## Testing
 
-- **Unit tests** compare the maths with known closed-form answers, such as inverse-variance weights, the Euler decomposition summing to volatility, and Kupiec p-values.
+- **Unit tests** compare the maths with known closed-form answers or reference implementations: inverse-variance weights, the closed-form tangency portfolio, the Euler decomposition summing to volatility, Kupiec p-values, Ledoit-Wolf against scikit-learn, the Rockafellar-Uryasev LP against a brute-force CVaR, Black-Litterman limits (no views gives the prior, a certain view holds exactly), and the √size scaling of market impact.
 - **Property tests** check that the rebalancer keeps its invariants on 200 random portfolios.
 - **Regression test** compares headline numbers on a frozen price file (`tests/fixtures/prices.csv`) with stored golden values, so a refactor can't change results silently.
 - **App smoke tests** run the whole Streamlit app headlessly for every template portfolio.

@@ -47,8 +47,12 @@ views/
   cache.py, export.py  cached calculations, Excel report
 riskkit/               the maths: no Streamlit imports, fully unit tested
   data.py              yfinance download, disk cache, offline synthetic data
-  risk.py              volatility, beta, correlation, drawdown, VaR/ES, risk contribution
-  optimize.py          min variance, target vol, max Sharpe, risk parity, constraints, rebalancing
+  risk.py              volatility, beta, drawdown, VaR/ES (historical, parametric, Monte Carlo,
+                       block bootstrap), risk contribution, factor risk, VaR backtests
+  optimize.py          min variance, target vol, max Sharpe, risk parity, HRP, min CVaR,
+                       Black-Litterman, turnover limits, constraints, rebalancing
+  estimators.py        Ledoit-Wolf covariance shrinkage (identity and constant correlation)
+  liquidity.py         days to liquidate, square-root market impact
   backtest.py          walk-forward backtest with drift and transaction costs
   stress.py            historical crisis replay, factor betas, custom shock scenarios
   insights.py          rule-based plain-English takeaways
@@ -64,11 +68,16 @@ docs/METHOD.md         formulas and caveats (also shown in the app's Methodology
 See **[docs/METHOD.md](docs/METHOD.md)** for every formula. The design choices most worth knowing:
 
 - **Risk contribution** uses the Euler decomposition `RCᵢ = wᵢ(Σw)ᵢ/σ_p`, so contributions add up exactly to portfolio volatility.
-- **Monte Carlo VaR** simulates log returns (no asset can lose more than 100%) with the same constant-weight assumption as historical VaR, so the two are comparable. It can use a Student-t distribution, and it reports a confidence interval for its own simulation noise.
+- **Monte Carlo VaR** simulates log returns (no asset can lose more than 100%) with the same constant-weight assumption as historical VaR, so the two are comparable. It can use a Student-t distribution or a block bootstrap of real days, and it reports a confidence interval for its own simulation noise.
 - **Multi-day historical VaR** uses overlapping compounded windows of real returns rather than √time scaling.
-- **Max Sharpe with sector caps** is found by scanning the constrained efficient frontier, because the usual convex trick breaks under those caps.
-- **Risk parity** is solved as the convex problem `min ½wᵀΣw − Σbᵢ log wᵢ`, which also supports custom risk budgets.
-- **The backtest is walk-forward.** The optimizer only sees data from before each rebalance date, and a unit test enforces this. Costs are charged on every trade, and an in-sample "cheat" line shows how much look-ahead bias inflates results.
+- **Max Sharpe with sector caps** scans the constrained efficient frontier, then refines the peak exactly (the usual convex trick breaks under those caps). It matches the closed-form tangency portfolio to 1e-6.
+- **Risk parity** is solved as the convex problem `min ½wᵀΣw − Σbᵢ log wᵢ` by coordinate descent, and supports custom risk budgets.
+- **Seven optimizers, one set of rules.** Max Sharpe, minimum variance, target volatility, risk parity, hierarchical risk parity, minimum CVaR and Black-Litterman all honour the same weight caps, sector caps and turnover limit.
+- **Covariance is shrunk the principled way.** Ledoit-Wolf picks the shrinkage amount from the data; the identity version matches scikit-learn to 1e-10.
+- **Black-Litterman** starts from the returns that make your current mix optimal and blends in your views, weighted by how confident you are.
+- **Factor risk** splits variance into market, interest-rate and stock-specific parts that add up exactly.
+- **Liquidity** shows how many days it would take to sell each holding at a set share of daily volume, and the market-impact cost from the square-root law.
+- **The backtest is walk-forward.** The optimizer only sees data from before each rebalance date, and a unit test enforces this. Costs are charged on every trade, turnover can be capped, and the optimizer's *promised* Sharpe is shown next to what it delivered out of sample.
 - **VaR is validated, not just reported.** Four models (historical, normal, Student-t and EWMA) forecast each day's VaR from past data only. The Kupiec test checks the breach count, and the Christoffersen test checks whether breaches cluster.
 - **The rebalancer can't overdraw.** Costs are funded inside the portfolio, buys round down, and sells never exceed holdings. Property tests check this on 200 random portfolios.
 - **Stress tests** replay actual crisis-window returns. A holding with no history in a window, such as an ETF launched later, is estimated from its equity and rate betas and flagged as *proxied*.
@@ -102,6 +111,6 @@ _Screenshots use the built-in synthetic data mode._
 
 - "A 10% position was 30% of the risk." Risk contribution shows where risk actually comes from, not where the money is.
 - "The unconstrained optimizer put 100% in one stock, so I added caps and shrinkage." Real portfolios have mandates.
-- "The in-sample backtest beat everything; the walk-forward version didn't." That's how to spot an overfit backtest.
+- "Max Sharpe promised a Sharpe of 2 on its training data and delivered far less on the next months." That gap is how to spot estimation error and an overfit backtest.
 - "I backtested my VaR model with the Kupiec test, and the breach count matched the confidence level." This shows you validate models instead of just trusting them.
 - "In 2022, stocks and bonds fell together." Models fitted to calm periods miss this. Historical stress tests catch it.

@@ -18,6 +18,9 @@ PRESETS = {
 }
 
 
+MC_LABELS = {"t": "Student-t (fat tails)", "normal": "Normal", "bootstrap": "Block bootstrap (real days)"}
+
+
 @dataclass(frozen=True)
 class Settings:
     holdings: pd.DataFrame
@@ -66,8 +69,11 @@ def render() -> Settings:
                                           format_func=lambda c: f"{c:.1%}")
             horizon = st.select_slider("Horizon (trading days)", [1, 5, 10, 21], value=1)
             n_sims = st.select_slider("Monte Carlo scenarios", [1_000, 5_000, 10_000, 50_000], value=10_000)
-            mc_dist = st.radio("Simulated distribution", ["t", "normal"], horizontal=True,
-                               format_func=lambda d: "Student-t (fat tails)" if d == "t" else "Normal")
+            mc_dist = st.radio("Simulated distribution", ["t", "normal", "bootstrap"],
+                               format_func=lambda d: MC_LABELS[d],
+                               help="Student-t and normal draw from a fitted distribution. Bootstrap "
+                                    "resamples real past days in blocks, so it keeps fat tails, skew and "
+                                    "volatility clustering without assuming any distribution.")
 
         with st.expander("Data source"):
             source_label = st.radio("Prices", ["Yahoo Finance (live)", "Sample data (offline)"],

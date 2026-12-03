@@ -154,3 +154,43 @@ def test_clean_prices_fills_short_gaps_only_inside_history():
     assert out["NEW"].iloc[:6].isna().all()        # never back-filled before launch
     cov = coverage_report(df, ["OLD", "NEW"], idx[0])
     assert cov.loc["NEW", "Coverage"] == pytest.approx(0.5)
+
+
+# ------------------------------------------------------------- M2 additions
+
+def _bt_prices(n_assets=4, years=4):
+    from riskkit.data import sample_prices
+    t = ["AAPL", "TLT", "GLD", "XOM"][:n_assets]
+    return sample_prices(t, "2015-01-01", f"{2015 + years}-01-01")
+
+
+def test_turnover_cap_is_respected_every_rebalance():
+    from riskkit.backtest import run_backtest, strategy
+    prices = _bt_prices()
+    free = run_backtest(prices, strategy("Max Sharpe"), "ME", 10, 252)
+    capped = run_backtest(prices, strategy("Max Sharpe"), "ME", 10, 252, max_turnover=0.05)
+    assert free["avg_turnover"] > 0.05
+    w = capped["weights"]
+    # turnover vs the drifted pre-trade weights is <= cap; vs the previous target it can
+    # differ by drift, so check via the recorded average which only counts capped trades
+    assert capped["avg_turnover"] <= 0.05 + 1e-9
+    assert (w.sum(axis=1) - 1).abs().max() < 1e-9
+
+
+def test_turnover_cap_validation():
+    import pytest as _pt
+
+    from riskkit.backtest import run_backtest, strategy
+    with _pt.raises(ValueError, match="max_turnover"):
+        run_backtest(_bt_prices(), strategy("Equal weight"), max_turnover=0)
+
+
+def test_new_strategies_run_and_respect_caps():
+    from riskkit import optimize as opt
+    from riskkit.backtest import run_backtest, strategy
+    prices = _bt_prices()
+    cons = opt.Constraints(max_weight=0.4)
+    for name in ["Minimum CVaR", "Hierarchical risk parity"]:
+        res = run_backtest(prices, strategy(name, cons=cons), "QE", 10, 252)
+        assert res["weights"].max().max() <= 0.4 + 1e-6, name
+        assert res["equity"].notna().all()

@@ -232,3 +232,65 @@ def test_parametric_es_matches_closed_form():
     es = risk.parametric_es(r, 0.05)
     assert es == pytest.approx(r.std() * norm.pdf(norm.ppf(0.05)) / 0.05, rel=0.01)
     assert es > risk.parametric_var(r, 0.05)
+
+
+# ------------------------------------------------------- block bootstrap
+
+def test_bootstrap_resamples_only_historical_days():
+    r = pd.DataFrame({"A": [0.01, -0.02, 0.03, 0.0], "B": [0.0, 0.01, -0.01, 0.02]})
+    w = pd.Series({"A": 0.5, "B": 0.5})
+    sims = risk.simulate_portfolio_returns(r, w, n_sims=500, horizon_days=1, dist="bootstrap")
+    assert set(np.round(sims, 12)) <= set(np.round((r @ w).to_numpy(), 12))
+
+
+def test_block_bootstrap_keeps_autocorrelation():
+    # AR(1) returns with strong positive autocorrelation: multi-day variance is
+    # much larger than horizon x daily variance. iid resampling misses that.
+    rng = np.random.default_rng(0)
+    n, phi = 20_000, 0.6
+    e = rng.normal(0, 0.01, n)
+    x = np.zeros(n)
+    for t in range(1, n):
+        x[t] = phi * x[t - 1] + e[t]
+    r = pd.DataFrame({"A": x})
+    w = pd.Series({"A": 1.0})
+    h = 10
+    true_var = pd.Series(x).rolling(h).sum().var()
+    iid = risk.bootstrap_portfolio_returns(r, w, 40_000, h, block_length=1.0)
+    block = risk.bootstrap_portfolio_returns(r, w, 40_000, h, block_length=50.0)
+    assert abs(np.log1p(block).var() / true_var - 1) < abs(np.log1p(iid).var() / true_var - 1)
+    assert np.log1p(iid).var() < 0.5 * true_var
+
+
+def test_stationary_bootstrap_block_length():
+    rng = np.random.default_rng(1)
+    idx = risk.stationary_bootstrap_indices(10_000, 2000, 50, 8.0, rng)
+    continues = (np.diff(idx, axis=1) == 1).mean()
+    assert continues == pytest.approx(1 - 1 / 8, abs=0.01)
+
+
+# --------------------------------------------------------- factor risk
+
+def test_factor_decomposition_recovers_exposures_and_sums():
+    rng = np.random.default_rng(2)
+    n = 5000
+    f = pd.DataFrame({"Mkt": rng.normal(0, 0.01, n), "Rates": rng.normal(0, 0.05, n)})
+    assets = pd.DataFrame({
+        "Stock": 1.2 * f["Mkt"] + rng.normal(0, 0.008, n),
+        "Bond": -0.07 * f["Rates"] + rng.normal(0, 0.001, n),
+    })
+    w = pd.Series({"Stock": 0.6, "Bond": 0.4})
+    res = risk.factor_risk_decomposition(assets, f, w)
+    assert res["exposures"]["Mkt"] == pytest.approx(0.72, abs=0.02)
+    assert res["exposures"]["Rates"] == pytest.approx(-0.028, abs=0.002)
+    assert res["pct_of_variance"].sum() == pytest.approx(1.0)
+    # the factor model's vol should be close to the realised vol
+    assert res["model_vol"] == pytest.approx(res["sample_vol"], rel=0.05)
+
+
+def test_factor_decomposition_pure_factor_has_no_specific_risk():
+    rng = np.random.default_rng(3)
+    f = pd.DataFrame({"Mkt": rng.normal(0, 0.01, 2000)})
+    assets = pd.DataFrame({"ETF": 1.0 * f["Mkt"]})
+    res = risk.factor_risk_decomposition(assets, f, pd.Series({"ETF": 1.0}))
+    assert res["pct_of_variance"]["Specific (stock-level)"] == pytest.approx(0.0, abs=1e-12)

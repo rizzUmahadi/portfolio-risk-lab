@@ -1,5 +1,23 @@
 # Changelog
 
+## 1.2.0 (2026-12-03): quant extensions
+
+New methods, each tested against a closed form, a reference implementation or a brute-force answer:
+
+- **Covariance**: Ledoit-Wolf shrinkage toward identity (matches scikit-learn) and toward constant correlation. Constant-correlation Ledoit-Wolf is now the default estimator.
+- **Optimizers**: hierarchical risk parity, minimum CVaR (Rockafellar-Uryasev LP), Black-Litterman with confidence-weighted views, and a turnover limit against current weights. All honour weight and sector caps.
+- **Monte Carlo**: stationary block bootstrap of real days, as a third distribution next to normal and Student-t.
+- **Factor risk**: variance split into market, rates and stock-specific parts.
+- **Liquidity**: days to liquidate at a chosen share of volume, and square-root market impact.
+- **Backtest**: HRP and minimum CVaR strategies, a turnover cap per rebalance, and the selected covariance estimator.
+
+Accuracy fixes found while building this:
+
+- **Max Sharpe** was the best point on a 40-point grid. It is now refined to the exact peak (matches the closed-form tangency portfolio to 1e-6).
+- **Risk parity** could fail to converge when a very low-volatility asset (a T-bill fund) sat next to stocks. The solver is now cyclical coordinate descent, which doesn't depend on scale.
+- **Constrained risk parity** could return weights summing to 0.99999, which then breached a cap by 0.001% after renormalising. The projection step now checks the sum too.
+- **Sample data**: the synthetic 10-year yield could drift to its floor and stop moving, leaving no rate moves for the factor model or the rate stress tests. It is now mean-reverting.
+
 ## 1.1.0 (2026-12-03): correctness release
 
 Fixes from an external code review, each with a regression test:

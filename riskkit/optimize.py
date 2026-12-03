@@ -20,21 +20,32 @@ TRADING_DAYS = 252
 # --------------------------------------------------------------- estimation
 
 def estimate_inputs(returns: pd.DataFrame, shrinkage: float = 0.0,
-                    mu_method: str = "historical") -> tuple[pd.Series, pd.DataFrame]:
+                    mu_method: str = "historical",
+                    cov_method: str = "sample") -> tuple[pd.Series, pd.DataFrame]:
     """Annualised expected returns and covariance from daily returns.
 
-    shrinkage in [0, 1] blends the sample covariance toward its diagonal
-    (i.e. toward "no correlation"), which makes the optimizer less likely to
-    bet heavily on noisy correlation estimates.
+    cov_method:
+      "sample"       - sample covariance, blended toward its diagonal by
+                       `shrinkage` in [0, 1] (manual shrinkage)
+      "lw_cc"        - Ledoit-Wolf, constant-correlation target (data-driven)
+      "lw_identity"  - Ledoit-Wolf, scaled-identity target (data-driven)
 
     mu_method:
       "historical" - average past return (very noisy; the main reason
                      mean-variance portfolios look great in-sample and disappoint)
       "equal"      - same expected return for every asset, so only risk matters
     """
-    sample = returns.cov() * TRADING_DAYS
-    target = pd.DataFrame(np.diag(np.diag(sample)), index=sample.index, columns=sample.columns)
-    cov = (1 - shrinkage) * sample + shrinkage * target
+    from .estimators import ledoit_wolf_constant_correlation, ledoit_wolf_identity
+    if cov_method == "sample":
+        sample = returns.cov() * TRADING_DAYS
+        target = pd.DataFrame(np.diag(np.diag(sample)), index=sample.index, columns=sample.columns)
+        cov = (1 - shrinkage) * sample + shrinkage * target
+    elif cov_method == "lw_cc":
+        cov = ledoit_wolf_constant_correlation(returns)[0] * TRADING_DAYS
+    elif cov_method == "lw_identity":
+        cov = ledoit_wolf_identity(returns)[0] * TRADING_DAYS
+    else:
+        raise ValueError(f"Unknown cov_method {cov_method!r}")
     if mu_method == "historical":
         mu = returns.mean() * TRADING_DAYS
     elif mu_method == "equal":
@@ -52,6 +63,11 @@ class Constraints:
     max_weight: float = 1.0              # e.g. 0.10 = "no position above 10%"
     sector_caps: dict[str, float] = field(default_factory=dict)  # {"Tech": 0.30}
     sectors: dict[str, str] = field(default_factory=dict)        # {"AAPL": "Tech"}
+    # Turnover limit: one-way turnover  0.5 * sum|w - prev|  <= max_turnover.
+    # Only applied when prev_weights is given (e.g. current holdings, or the
+    # previous rebalance in a backtest). 0.2 means "trade at most 20% of the book".
+    max_turnover: float | None = None
+    prev_weights: dict[str, float] = field(default_factory=dict)
 
     def check_feasible(self, n_assets: int) -> None:
         if self.max_weight * n_assets < 1 - 1e-9:
@@ -62,13 +78,43 @@ class Constraints:
             raise ValueError("Infeasible: minimum weights add up to more than 100%.")
 
 
+def _prev_vector(tickers: list[str], cons: Constraints) -> np.ndarray | None:
+    if cons.max_turnover is None or not cons.prev_weights:
+        return None
+    prev = np.array([cons.prev_weights.get(t, 0.0) for t in tickers], dtype=float)
+    return prev / prev.sum() if prev.sum() > 0 else None
+
+
 def _cvx_constraints(w: cp.Variable, tickers: list[str], cons: Constraints) -> list:
     out = [cp.sum(w) == 1, w >= cons.min_weight, w <= cons.max_weight]
     for sector, cap in cons.sector_caps.items():
         idx = [i for i, t in enumerate(tickers) if cons.sectors.get(t) == sector]
         if idx:
             out.append(cp.sum(w[idx]) <= cap)
+    prev = _prev_vector(tickers, cons)
+    if prev is not None:
+        out.append(0.5 * cp.norm1(w - prev) <= cons.max_turnover)
     return out
+
+
+def turnover(w: pd.Series, prev: pd.Series) -> float:
+    """One-way turnover between two weight vectors: 0.5 * sum |w - prev|."""
+    idx = w.index.union(prev.index)
+    return float(0.5 * (w.reindex(idx).fillna(0) - prev.reindex(idx).fillna(0)).abs().sum())
+
+
+def project_to_constraints(w: pd.Series, cons: Constraints) -> pd.Series:
+    """Nearest portfolio (least squares) that satisfies every constraint.
+    Used for methods that cannot take constraints directly (HRP, risk parity
+    under caps), so the user's rules always hold."""
+    tickers = list(w.index)
+    if abs(w.sum() - 1) < 1e-12 and _satisfies(w.to_numpy(), tickers, cons, 1e-9):
+        return w
+    cons.check_feasible(len(tickers))
+    y = cp.Variable(len(tickers))
+    _solve(cp.Problem(cp.Minimize(cp.sum_squares(y - w.to_numpy())), _cvx_constraints(y, tickers, cons)))
+    x = np.clip(y.value, max(cons.min_weight, 0.0), cons.max_weight)
+    return pd.Series(x / x.sum(), index=tickers)
 
 
 def _solve(problem: cp.Problem) -> None:
@@ -159,35 +205,73 @@ def efficient_frontier(mu: pd.Series, cov: pd.DataFrame, cons: Constraints | Non
 
 def max_sharpe(mu: pd.Series, cov: pd.DataFrame, cons: Constraints | None = None,
                rf: float = 0.0, n_points: int = 40) -> pd.Series:
-    """Tangency portfolio, found by scanning the constrained efficient frontier.
+    """Tangency portfolio under arbitrary convex constraints.
 
-    (The usual convex trick for max-Sharpe breaks with sector caps, so we scan.)
+    The usual convex reformulation of max-Sharpe breaks with sector caps, so:
+    1. scan the constrained efficient frontier on a grid of target returns;
+    2. refine between the best point's neighbours with a bounded scalar search.
+    Step 2 is exact, not heuristic: the frontier's volatility sigma(r) is convex
+    in the target return r, so (r - rf) / sigma(r) is quasi-concave on r > rf and
+    has a single peak inside the bracket.
     """
+    from scipy.optimize import minimize_scalar
+
     frontier = efficient_frontier(mu, cov, cons, n_points)
     sharpe = (frontier["return"] - rf) / frontier["vol"]
-    return frontier.loc[sharpe.idxmax(), "weights"]
+    i = int(np.argmax(sharpe.to_numpy()))
+    best_w, best_s = frontier.loc[frontier.index[i], "weights"], float(sharpe.iloc[i])
+    if best_s <= 0 or len(frontier) < 3:
+        return best_w
+    a = frontier["return"].iloc[max(i - 1, 0)]
+    b = frontier["return"].iloc[min(i + 1, len(frontier) - 1)]
+    lo, hi = min(a, b), max(a, b)
+    if hi - lo < 1e-12:
+        return best_w
+    found = {}
+
+    def neg_sharpe(r):
+        try:
+            w = min_variance_for_return(mu, cov, r, cons)
+        except ValueError:
+            return np.inf
+        st = portfolio_stats(w, mu, cov)
+        found[r] = w
+        return -(st["return"] - rf) / st["vol"]
+
+    res = minimize_scalar(neg_sharpe, bounds=(lo, hi), method="bounded",
+                          options={"xatol": 1e-8 * max(1.0, abs(hi))})
+    if res.x in found and -res.fun > best_s:
+        return found[res.x]
+    return best_w
 
 
 # -------------------------------------------------------------- risk parity
 
-def _risk_parity_unconstrained(c: np.ndarray, b: np.ndarray) -> np.ndarray:
-    """Spinu (2013): min 0.5 w'Cw - sum_i b_i log(w_i). Convex, unique solution;
-    rescaled to sum to 1 it has risk contributions exactly proportional to b."""
+def _risk_parity_unconstrained(c: np.ndarray, b: np.ndarray, tol: float = 1e-12,
+                               max_iter: int = 10_000) -> np.ndarray:
+    """Spinu (2013): the minimiser of 0.5 w'Cw - sum_i b_i log(w_i) is unique, and
+    rescaled to sum to 1 it has risk contributions exactly proportional to b.
+
+    Solved by cyclical coordinate descent (Griveau-Billion, Richard & Roncalli 2013):
+    each coordinate's first-order condition c_ii x_i^2 + a_i x_i - b_i = 0 has one
+    positive root, so every step is exact. Unlike a generic quasi-Newton solver it
+    does not care how differently scaled the assets are (e.g. T-bills next to stocks).
+    """
+    c = c / np.mean(np.diag(c))          # scale-free; the answer is renormalised anyway
     n = len(b)
-
-    def obj(x):
-        return 0.5 * x @ c @ x - b @ np.log(x)
-
-    def grad(x):
-        return c @ x - b / x
-
-    x0 = 1 / np.sqrt(np.diag(c))
-    x0 = x0 / x0.sum()
-    res = minimize(obj, x0, jac=grad, method="L-BFGS-B",
-                   bounds=[(1e-10, None)] * n, options={"ftol": 1e-14, "gtol": 1e-12, "maxiter": 5000})
-    if not res.success:
-        raise ValueError(f"Risk parity did not converge: {res.message}")
-    return res.x / res.x.sum()
+    x = 1 / np.sqrt(np.diag(c))
+    for _ in range(max_iter):
+        x_old = x.copy()
+        for i in range(n):
+            a = c[i] @ x - c[i, i] * x[i]
+            x[i] = (-a + np.sqrt(a * a + 4 * c[i, i] * b[i])) / (2 * c[i, i])
+        if np.max(np.abs(x - x_old) / x) < tol:
+            break
+    w = x / x.sum()
+    rc = w * (c @ w)
+    if np.max(np.abs(rc / rc.sum() - b)) > 1e-8:
+        raise ValueError("Risk parity did not converge.")
+    return w
 
 
 def _satisfies(w: np.ndarray, tickers: list[str], cons: Constraints, tol: float = 1e-6) -> bool:
@@ -197,6 +281,9 @@ def _satisfies(w: np.ndarray, tickers: list[str], cons: Constraints, tol: float 
         idx = [i for i, t in enumerate(tickers) if cons.sectors.get(t) == sector]
         if idx and w[idx].sum() > cap + tol:
             return False
+    prev = _prev_vector(tickers, cons)
+    if prev is not None and 0.5 * np.abs(w - prev).sum() > cons.max_turnover + tol:
+        return False
     return True
 
 
@@ -229,6 +316,10 @@ def risk_parity(cov: pd.DataFrame, budgets: pd.Series | None = None,
         idx = [i for i, t in enumerate(tickers) if cons.sectors.get(t) == sector]
         if idx:
             constraints.append({"type": "ineq", "fun": lambda x, idx=idx, cap=cap: cap - x[idx].sum()})
+    prev = _prev_vector(tickers, cons)
+    if prev is not None:
+        constraints.append({"type": "ineq",
+                            "fun": lambda x: cons.max_turnover - 0.5 * np.abs(x - prev).sum()})
     lo = max(cons.min_weight, 1e-6)
     x0 = np.clip(w, lo, cons.max_weight)
     x0 = np.clip(x0 / x0.sum(), lo, cons.max_weight)
@@ -248,10 +339,7 @@ def risk_parity(cov: pd.DataFrame, budgets: pd.Series | None = None,
         raise ValueError("Constrained risk parity found no feasible solution. Loosen the caps.")
     # Project onto the feasible set (a tiny convex QP) so every constraint
     # holds exactly, not just within the solver's tolerance.
-    y = cp.Variable(n)
-    _solve(cp.Problem(cp.Minimize(cp.sum_squares(y - best.x)), _cvx_constraints(y, tickers, cons)))
-    x = np.clip(y.value, 0, None)
-    x = x / x.sum()
+    x = project_to_constraints(pd.Series(best.x, index=cov.index), cons).to_numpy()
     return pd.Series(x, index=cov.index)
 
 
@@ -370,3 +458,142 @@ def rebalance_trades(shares: pd.Series, prices: pd.Series, target: pd.Series,
         "cash_after": cash_after,
     }
     return table, summary
+
+
+# ------------------------------------------------------------ minimum CVaR
+
+def min_cvar(returns: pd.DataFrame, alpha: float = 0.05, cons: Constraints | None = None,
+             target_return: float | None = None) -> pd.Series:
+    """Portfolio with the lowest historical CVaR (expected shortfall).
+
+    Rockafellar & Uryasev (2000): with S return scenarios r_s,
+        min  z + 1/(alpha*S) * sum_s u_s
+        s.t. u_s >= -r_s.w - z,  u_s >= 0,  plus the usual constraints
+    is a linear programme whose optimum z is the VaR and whose objective is
+    the CVaR. Unlike variance, it only cares about the worst days.
+    target_return is an annualised floor on the average return.
+    """
+    cons = cons or Constraints()
+    tickers = list(returns.columns)
+    cons.check_feasible(len(tickers))
+    r = returns.to_numpy()
+    s_count = r.shape[0]
+    w = cp.Variable(len(tickers))
+    z = cp.Variable()
+    u = cp.Variable(s_count, nonneg=True)
+    constraints = _cvx_constraints(w, tickers, cons) + [u >= -r @ w - z]
+    if target_return is not None:
+        constraints.append(returns.mean().to_numpy() * TRADING_DAYS @ w >= target_return)
+    _solve(cp.Problem(cp.Minimize(z + cp.sum(u) / (alpha * s_count)), constraints))
+    return _clean(w.value, tickers)
+
+
+def ru_cvar(portfolio_returns: np.ndarray, alpha: float) -> float:
+    """Rockafellar-Uryasev CVaR of a return sample (the quantity min_cvar minimises)."""
+    losses = -np.asarray(portfolio_returns)
+    z = np.quantile(losses, 1 - alpha, method="inverted_cdf")
+    return float(z + np.maximum(losses - z, 0).mean() / alpha)
+
+
+# ------------------------------------------------ hierarchical risk parity
+
+def hierarchical_risk_parity(returns: pd.DataFrame, cov: pd.DataFrame | None = None,
+                             linkage_method: str = "single",
+                             cons: Constraints | None = None) -> pd.Series:
+    """Hierarchical Risk Parity, Lopez de Prado (2016).
+
+    1. Cluster assets by correlation distance d = sqrt((1 - rho) / 2).
+    2. Reorder the covariance matrix so similar assets sit together.
+    3. Split the ordered list in halves recursively, giving each half weight in
+       inverse proportion to its (inverse-variance) cluster variance.
+    It never inverts the covariance matrix, so it is robust when assets are
+    highly correlated, which is where mean-variance breaks down.
+    """
+    from scipy.cluster.hierarchy import leaves_list, linkage
+    from scipy.spatial.distance import squareform
+
+    cov = cov if cov is not None else returns.cov()
+    tickers = list(cov.index)
+    if len(tickers) == 1:
+        return pd.Series(1.0, index=tickers)
+    corr = returns[tickers].corr().to_numpy()
+    dist = np.sqrt(np.clip((1 - corr) / 2, 0, None))
+    np.fill_diagonal(dist, 0)
+    order = leaves_list(linkage(squareform(dist, checks=False), method=linkage_method))
+    c = cov.to_numpy()
+
+    def cluster_var(idx):
+        sub = c[np.ix_(idx, idx)]
+        ivp = 1 / np.diag(sub)
+        ivp = ivp / ivp.sum()
+        return ivp @ sub @ ivp
+
+    w = np.ones(len(tickers))
+    clusters = [list(order)]
+    while clusters:
+        nxt = []
+        for cl in clusters:
+            if len(cl) <= 1:
+                continue
+            half = len(cl) // 2
+            left, right = cl[:half], cl[half:]
+            v_l, v_r = cluster_var(left), cluster_var(right)
+            a = 1 - v_l / (v_l + v_r)
+            w[left] *= a
+            w[right] *= 1 - a
+            nxt += [left, right]
+        clusters = nxt
+    out = pd.Series(w / w.sum(), index=tickers)
+    return project_to_constraints(out, cons) if cons is not None else out
+
+
+# ------------------------------------------------------- Black-Litterman
+
+def implied_returns(cov: pd.DataFrame, reference_weights: pd.Series, risk_aversion: float = 2.5,
+                    rf: float = 0.0) -> pd.Series:
+    """Reverse optimisation: the expected returns that would make the
+    reference portfolio optimal for a mean-variance investor. pi = rf + delta * Sigma w."""
+    w = reference_weights.reindex(cov.index).fillna(0.0)
+    return rf + risk_aversion * cov @ w
+
+
+@dataclass
+class View:
+    """An investor view. Absolute: `asset` returns `value` a year.
+    Relative: `asset` beats `versus` by `value` a year.
+    confidence in (0, 1]: 1 = certain, small = barely moves the prior."""
+    asset: str
+    value: float
+    confidence: float = 0.5
+    versus: str | None = None
+
+
+def black_litterman(cov: pd.DataFrame, pi: pd.Series, views: list[View],
+                    tau: float = 0.05) -> pd.Series:
+    """Posterior expected returns (He & Litterman 1999 form):
+        mu = pi + tau*S*P' (P*tau*S*P' + Omega)^-1 (Q - P*pi)
+    Omega is diagonal; each view's uncertainty is set from its confidence c as
+    omega = (1 - c) / c * (P tau S P')_kk, so c = 1 gives omega = 0 (the view
+    holds exactly) and c = 0.5 weights the view and the prior equally.
+    """
+    tickers = list(cov.index)
+    if not views:
+        return pi.reindex(tickers)
+    P = np.zeros((len(views), len(tickers)))
+    Q = np.zeros(len(views))
+    conf = np.zeros(len(views))
+    for k, v in enumerate(views):
+        if v.asset not in tickers or (v.versus and v.versus not in tickers):
+            raise ValueError(f"View refers to an asset not in the portfolio: {v}")
+        if not 0 < v.confidence <= 1:
+            raise ValueError("View confidence must be in (0, 1].")
+        P[k, tickers.index(v.asset)] = 1.0
+        if v.versus:
+            P[k, tickers.index(v.versus)] = -1.0
+        Q[k] = v.value
+        conf[k] = v.confidence
+    ts = tau * cov.to_numpy()
+    pts = P @ ts @ P.T
+    omega = np.diag((1 - conf) / conf * np.diag(pts))
+    adj = ts @ P.T @ np.linalg.solve(pts + omega, Q - P @ pi.reindex(tickers).to_numpy())
+    return pd.Series(pi.reindex(tickers).to_numpy() + adj, index=tickers)
