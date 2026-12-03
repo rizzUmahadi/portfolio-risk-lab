@@ -44,6 +44,7 @@ views/
   risk_tab.py          risk dashboard
   optimizer_tab.py     optimizer, rebalancer, backtest
   stress_tab.py        historical and custom stress tests
+  forecast_tab.py      volatility forecasts and market regimes
   cache.py, export.py  cached calculations, Excel report
 riskkit/               the maths: no Streamlit imports, fully unit tested
   data.py              yfinance download, disk cache, offline synthetic data
@@ -53,6 +54,9 @@ riskkit/               the maths: no Streamlit imports, fully unit tested
                        Black-Litterman, turnover limits, constraints, rebalancing
   estimators.py        Ledoit-Wolf covariance shrinkage (identity and constant correlation)
   liquidity.py         days to liquidate, square-root market impact
+  forecast.py          walk-forward volatility forecasts (EWMA, GARCH, HAR, gradient boosting),
+                       QLIKE and Diebold-Mariano evaluation
+  regimes.py           hidden Markov model regimes (filtered, smoothed, walk-forward)
   backtest.py          walk-forward backtest with drift and transaction costs
   stress.py            historical crisis replay, factor betas, custom shock scenarios
   insights.py          rule-based plain-English takeaways
@@ -76,6 +80,8 @@ See **[docs/METHOD.md](docs/METHOD.md)** for every formula. The design choices m
 - **Covariance is shrunk the principled way.** Ledoit-Wolf picks the shrinkage amount from the data; the identity version matches scikit-learn to 1e-10.
 - **Black-Litterman** starts from the returns that make your current mix optimal and blends in your views, weighted by how confident you are.
 - **Factor risk** splits variance into market, interest-rate and stock-specific parts that add up exactly.
+- **Volatility forecasts are tested, not just shown.** GARCH, HAR and gradient boosting compete with EWMA out of sample, scored by QLIKE with a Diebold-Mariano significance test. A leakage test proves no forecast sees the future.
+- **Regimes** come from a hidden Markov model. The app separates what you could have known at the time from hindsight, and shows the lag between them.
 - **Liquidity** shows how many days it would take to sell each holding at a set share of daily volume, and the market-impact cost from the square-root law.
 - **The backtest is walk-forward.** The optimizer only sees data from before each rebalance date, and a unit test enforces this. Costs are charged on every trade, turnover can be capped, and the optimizer's *promised* Sharpe is shown next to what it delivered out of sample.
 - **VaR is validated, not just reported.** Four models (historical, normal, Student-t and EWMA) forecast each day's VaR from past data only. The Kupiec test checks the breach count, and the Christoffersen test checks whether breaches cluster.

@@ -65,6 +65,36 @@ Guarantees (tested on 200 random portfolios):
 - **Market impact** uses the square-root law, `cost ≈ Y · σ_daily · √(Q / ADV)` with Y = 1 (Torre 1997; Almgren et al. 2005; Tóth et al. 2011). It is an empirical regularity that holds across markets but is only accurate to about a factor of two, so the app labels the result as an estimate. Spread and fees are not included.
 - Liquidity depends on size, so the app lets you scale the portfolio (try $1bn) without changing anything else.
 
+### Volatility forecasting
+
+Every model forecasts tomorrow's variance using only data up to today's close. Fitted models are re-estimated every 63 trading days on all earlier data (expanding window), starting after 750 days.
+
+| Model | How it forecasts |
+|---|---|
+| Long-run average | Sample variance of all past returns (naive baseline) |
+| Rolling 63-day | Sample variance of the last quarter (naive baseline) |
+| EWMA | RiskMetrics, `h_t = 0.94 h_{t−1} + 0.06 r²_{t−1}`. The industry baseline every other model is compared with. |
+| GARCH(1,1) | `h_t = ω + α ε²_{t−1} + β h_{t−1}` (Bollerslev 1986), fitted by Gaussian quasi-maximum likelihood with `α + β < 1`. Matches the `arch` package's estimates to 1e-3. |
+| HAR | Corsi (2009): least-squares regression of tomorrow's squared return on today's, the last week's and the last month's average. |
+| Gradient boosting | scikit-learn trees on lagged log squared returns, 5/22/63-day realised variance, recent returns (falls raise volatility more than rises) and the EWMA level. Fitted to log squared returns, then converted back with Duan's smearing factor so the forecast is a mean, not a median. |
+
+**Scoring.** The true variance is never observed, so forecasts are scored against the squared return, which is noisy but unbiased. Patton (2011) shows that only some loss functions still rank models correctly with a noisy proxy. MSE and **QLIKE** (`proxy/h + log h`) do. QLIKE is the main score because it penalises under-forecasting risk more than over-forecasting.
+
+**Diebold-Mariano test** (1995). Is a model's lower loss real or luck? `DM = mean(d) / √(LRV/n)` with `d_t` the loss difference against EWMA and a Newey-West long-run variance (5 lags). p < 0.05 means the difference is significant.
+
+**No look-ahead.** A unit test multiplies all returns after a date by 5 and checks that every forecast made before that date is bit-for-bit unchanged.
+
+Typical finding on real data: GARCH and HAR beat EWMA modestly, and gradient boosting doesn't beat them. Daily squared returns are mostly noise, so flexible models have little extra signal to find. The app reports whatever the test says, including "no significant difference".
+
+### Market regimes
+
+A Gaussian **hidden Markov model** (Hamilton 1989) with 2 or 3 states. Each state has its own mean and volatility, and the market switches between states with fixed daily probabilities. It is fitted by the EM (Baum-Welch) algorithm with scaled forward-backward passes and several starting points, and matches `hmmlearn`'s likelihood.
+
+- **Filtered** probability `P(state_t | returns up to t)` is what you could have known that day. The "today" figure uses it.
+- **Smoothed** probability `P(state_t | all returns)` uses the future. It's used only to describe what each regime looked like, and is labelled as hindsight.
+- **Walk-forward filtered** probabilities re-fit the model once a year on past data only. The chart puts them next to the hindsight line, so you can see how much later a real-time model notices a crisis.
+- **Expected duration** of a regime is `1 / (1 − p_stay)`.
+
 ### Stress tests
 
 - **Historical replay.** Each holding's actual return from the start to the end of the crisis window is applied to today's weights. Windows: GFC (Oct 2007 to Mar 2009), Lehman (Sep to Nov 2008), 2011 downgrade, Q4 2018, Covid crash (Feb 19 to Mar 23 2020), 2022 rate hikes (Jan to Oct 2022).
@@ -108,5 +138,7 @@ Note: at 95% confidence a unit-variance Student-t quantile (−1.56) is actually
 - **Unit tests** compare the maths with known closed-form answers or reference implementations: inverse-variance weights, the closed-form tangency portfolio, the Euler decomposition summing to volatility, Kupiec p-values, Ledoit-Wolf against scikit-learn, the Rockafellar-Uryasev LP against a brute-force CVaR, Black-Litterman limits (no views gives the prior, a certain view holds exactly), and the √size scaling of market impact.
 - **Property tests** check that the rebalancer keeps its invariants on 200 random portfolios.
 - **Regression test** compares headline numbers on a frozen price file (`tests/fixtures/prices.csv`) with stored golden values, so a refactor can't change results silently.
+- **Leakage tests** perturb future data and check that forecasts and filtered regime probabilities for earlier days don't change.
+- **Reference tests** compare GARCH with the `arch` package and the hidden Markov model with `hmmlearn`.
 - **App smoke tests** run the whole Streamlit app headlessly for every template portfolio.
 - **CI** runs lint and tests on Python 3.10, 3.11 and 3.13, using both pinned and latest-compatible dependencies.

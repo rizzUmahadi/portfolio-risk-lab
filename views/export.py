@@ -9,7 +9,9 @@ from riskkit.report import to_excel
 from views.context import Context
 
 
-def build_report(ctx: Context, risk_out: dict, opt_out: dict, stress_out: dict) -> bytes:
+def build_report(ctx: Context, risk_out: dict, opt_out: dict, stress_out: dict,
+                 fc_out: dict | None = None) -> bytes:
+    fc_out = fc_out or {}
     rep, pv = ctx.rep, ctx.portfolio_value
     lo, hi = rep["mc_var_ci"]
     summary = pd.Series({
@@ -30,6 +32,8 @@ def build_report(ctx: Context, risk_out: dict, opt_out: dict, stress_out: dict) 
         "Rebalance trades": opt_out.get("trades"), "Stress - historical": stress_out.get("hist"),
         "Factor risk": risk_out.get("factor"), "Liquidity": risk_out.get("liquidity"),
         "Stress - custom": stress_out.get("custom"), "Factor betas": stress_out.get("betas"),
+        "Vol forecast next day": fc_out.get("next_day"),
+        "Vol forecast evaluation": fc_out.get("forecast_eval"), "Regimes": fc_out.get("regimes"),
         "Daily returns": pd.DataFrame({"Portfolio": rep["portfolio_returns"],
                                        ctx.benchmark: rep["benchmark_returns"]}),
     }

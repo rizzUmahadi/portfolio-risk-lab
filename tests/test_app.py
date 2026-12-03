@@ -65,3 +65,16 @@ def test_backtest_with_new_strategies_and_turnover_cap():
     at.run()
     assert not at.exception, [e.value for e in at.exception]
     assert not at.error, [e.value for e in at.error]
+
+
+def test_forecast_tab_out_of_sample_comparison():
+    at = st_testing.AppTest.from_file(APP, default_timeout=600)
+    at.run()
+    next(b for b in at.button if b.label == "Run out-of-sample comparison").click()
+    at.run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert not at.error, [e.value for e in at.error]
+    assert any(m.label == "GARCH(1,1) forecast" for m in at.metric)
+    assert any(m.label == "Most likely regime today" for m in at.metric)
+    next(r for r in at.radio if r.label == "Number of regimes").set_value(3).run()
+    assert not at.exception, [e.value for e in at.exception]

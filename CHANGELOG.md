@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.3.0 (2026-12-03): forecasting and regimes
+
+- New **Forecasts & regimes** tab.
+- **Volatility forecasting**: long-run, rolling, EWMA, GARCH(1,1), HAR and gradient boosting, all walk-forward with quarterly re-fits. Scored out of sample with QLIKE and MSE; Diebold-Mariano tests against EWMA. Next-day forecast from every model, GARCH long-run level and shock half-life.
+- **Regimes**: Gaussian hidden Markov model with 2 or 3 states. Today's regime uses filtered probabilities only. Regime statistics (volatility, VaR, average correlation), transition matrix and expected durations. A walk-forward chart compares what was knowable in real time with hindsight.
+- GARCH is fitted in-house and matches the `arch` package. The HMM is in-house and matches `hmmlearn`'s likelihood. Both reference packages are test-only dependencies.
+- Leakage tests: changing future returns leaves every earlier forecast and filtered probability unchanged.
+- The Excel report adds next-day forecasts, the forecast evaluation and regime statistics.
+
 ## 1.2.0 (2026-12-03): quant extensions
 
 New methods, each tested against a closed form, a reference implementation or a brute-force answer:
