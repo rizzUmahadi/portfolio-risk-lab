@@ -18,7 +18,14 @@ TRADING_DAYS = 252
 
 
 def to_returns(prices: pd.DataFrame) -> pd.DataFrame:
-    """Simple daily returns, dropping dates where any asset is missing."""
+    """Simple daily returns, dropping dates where any asset is missing.
+
+    This is a deliberate "complete case" choice: every statistic is computed
+    on the same set of days, so the covariance matrix is always internally
+    consistent (positive semi-definite). Pairwise estimates would use more
+    data but can produce impossible correlation matrices. Use
+    `data.coverage_report` to see which holding limits the sample.
+    """
     return prices.sort_index().pct_change(fill_method=None).dropna(how="any")
 
 
@@ -48,9 +55,16 @@ def annualized_vol(r: pd.Series | pd.DataFrame):
     return r.std(ddof=1) * np.sqrt(TRADING_DAYS)
 
 
+def daily_rate(annual_rate: float) -> float:
+    """Convert an annual rate to the equivalent daily compounding rate."""
+    return (1 + annual_rate) ** (1 / TRADING_DAYS) - 1
+
+
 def sharpe_ratio(r: pd.Series, risk_free: float = 0.0) -> float:
-    vol = annualized_vol(r)
-    return (annualized_return(r) - risk_free) / vol if vol > 0 else np.nan
+    """Annualised Sharpe ratio: mean daily excess return / std of daily returns × √252."""
+    excess = r - daily_rate(risk_free)
+    sd = r.std(ddof=1)
+    return float(excess.mean() / sd * np.sqrt(TRADING_DAYS)) if sd > 0 else np.nan
 
 
 def beta(asset: pd.Series, market: pd.Series) -> float:
@@ -150,32 +164,49 @@ def simulate_portfolio_returns(returns: pd.DataFrame, weights: pd.Series,
                                n_sims: int = 10_000, horizon_days: int = 1,
                                dist: str = "normal", df: int = 5,
                                seed: int | None = 42) -> np.ndarray:
-    """Monte Carlo: draw daily asset returns with the historical mean and
-    covariance, compound them over the horizon, and return simulated portfolio
-    returns (one per scenario).
+    """Monte Carlo portfolio returns over `horizon_days`, one per scenario.
 
-    dist="t" uses a multivariate Student-t with the same covariance, which gives
-    fatter tails than the normal and is closer to real markets.
+    - Asset **log** returns are drawn from a multivariate normal or Student-t
+      with the historical mean and covariance of log returns. Converting back
+      with exp(x) - 1 means no asset can lose more than 100%.
+    - The portfolio is held at constant weights (rebalanced daily), the same
+      assumption used for historical VaR, so the two are directly comparable.
+    - dist="t" scales a multivariate t to the same covariance; it has fatter
+      tails than the normal and is closer to real markets.
     """
+    if dist not in ("normal", "t"):
+        raise ValueError("dist must be 'normal' or 't'")
+    if dist == "t" and df <= 2:
+        raise ValueError("Student-t needs df > 2 for a finite variance")
     rng = np.random.default_rng(seed)
     w = weights.reindex(returns.columns).fillna(0.0).to_numpy()
-    mu = returns.mean().to_numpy()
-    cov = returns.cov().to_numpy()
+    log_r = np.log1p(returns)
+    mu = log_r.mean().to_numpy()
+    cov = log_r.cov().to_numpy()
     n_assets = len(mu)
     chol = np.linalg.cholesky(cov + 1e-12 * np.eye(n_assets))
 
     z = rng.standard_normal((n_sims, horizon_days, n_assets))
     if dist == "t":
-        if df <= 2:
-            raise ValueError("Student-t needs df > 2 for a finite variance")
         chi = rng.chisquare(df, size=(n_sims, horizon_days, 1))
         z = z / np.sqrt(chi / df) * np.sqrt((df - 2) / df)
-    elif dist != "normal":
-        raise ValueError("dist must be 'normal' or 't'")
 
-    daily = mu + z @ chol.T                     # (sims, days, assets)
-    asset_growth = np.prod(1 + daily, axis=1)   # buy-and-hold over the horizon
-    return asset_growth @ w - 1
+    asset_simple = np.expm1(mu + z @ chol.T)      # (sims, days, assets), each >= -1
+    port_daily = asset_simple @ w                  # constant weights each day
+    return np.prod(1 + port_daily, axis=1) - 1
+
+
+def quantile_confidence_interval(sims: np.ndarray, alpha: float, level: float = 0.95,
+                                 n_batches: int = 20) -> tuple[float, float]:
+    """Simulation-noise confidence interval for a Monte Carlo VaR estimate,
+    using the batch-means method: split the scenarios into batches, estimate
+    VaR in each, and use the spread of those estimates."""
+    from scipy.stats import t as student_t
+    batches = np.array_split(sims, n_batches)
+    est = np.array([-np.quantile(b, alpha) for b in batches])
+    centre = -np.quantile(sims, alpha)
+    half = student_t.ppf(0.5 + level / 2, n_batches - 1) * est.std(ddof=1) / np.sqrt(n_batches)
+    return float(centre - half), float(centre + half)
 
 
 def monte_carlo_var(returns: pd.DataFrame, weights: pd.Series, alpha: float = 0.05,
@@ -228,6 +259,7 @@ def risk_report(prices: pd.DataFrame, weights: pd.Series, benchmark: pd.Series,
     pes = parametric_es(port_r, alpha, horizon_days)
     mvar, mes, sims = monte_carlo_var(rets, weights, alpha, n_sims=n_sims,
                                       horizon_days=horizon_days, dist=mc_dist)
+    mc_ci = quantile_confidence_interval(sims, alpha)
     dd = max_drawdown(port_r)
     asset_betas = pd.Series({t: beta(rets[t], bench_r) for t in rets.columns})
 
@@ -248,7 +280,7 @@ def risk_report(prices: pd.DataFrame, weights: pd.Series, benchmark: pd.Series,
         "drawdown_series": drawdown_series(port_r),
         "hist_var": hvar, "hist_es": hes,
         "param_var": pvar, "param_es": pes,
-        "mc_var": mvar, "mc_es": mes, "mc_sims": sims,
+        "mc_var": mvar, "mc_es": mes, "mc_sims": sims, "mc_var_ci": mc_ci,
         "var_dollars": {k: v * portfolio_value for k, v in
                         {"Historical": hvar, "Parametric (normal)": pvar,
                          f"Monte Carlo ({mc_dist})": mvar}.items()},
@@ -260,10 +292,11 @@ def risk_report(prices: pd.DataFrame, weights: pd.Series, benchmark: pd.Series,
 # ------------------------------------------------- performance vs benchmark
 
 def sortino_ratio(r: pd.Series, risk_free: float = 0.0) -> float:
-    """Like Sharpe, but only penalises downside volatility."""
-    downside = np.minimum(r - risk_free / TRADING_DAYS, 0)
-    dd = np.sqrt((downside ** 2).mean()) * np.sqrt(TRADING_DAYS)
-    return (annualized_return(r) - risk_free) / dd if dd > 0 else np.nan
+    """Like Sharpe, but divides by downside deviation (returns below the
+    risk-free rate only), so upside volatility is not penalised."""
+    excess = r - daily_rate(risk_free)
+    downside_dev = np.sqrt((np.minimum(excess, 0) ** 2).mean())
+    return float(excess.mean() / downside_dev * np.sqrt(TRADING_DAYS)) if downside_dev > 0 else np.nan
 
 
 def calmar_ratio(r: pd.Series) -> float:
@@ -340,21 +373,104 @@ def kupiec_pof(n_obs: int, n_exceptions: int, alpha: float) -> tuple[float, floa
     return float(lr), float(1 - chi2.cdf(lr, df=1))
 
 
+def christoffersen_independence(exceptions: pd.Series) -> tuple[float, float]:
+    """Christoffersen (1998) independence test.
+
+    Checks whether a breach today makes a breach tomorrow more likely (breach
+    clustering), which Kupiec cannot see. H0: breaches are independent.
+    Returns (LR statistic, p-value), chi-square with 1 degree of freedom.
+    """
+    from scipy.stats import chi2
+    e = np.asarray(exceptions, dtype=int)
+    if len(e) < 2:
+        return np.nan, np.nan
+    prev, curr = e[:-1], e[1:]
+    n00 = int(((prev == 0) & (curr == 0)).sum())
+    n01 = int(((prev == 0) & (curr == 1)).sum())
+    n10 = int(((prev == 1) & (curr == 0)).sum())
+    n11 = int(((prev == 1) & (curr == 1)).sum())
+    pi0 = n01 / (n00 + n01) if n00 + n01 else 0.0
+    pi1 = n11 / (n10 + n11) if n10 + n11 else 0.0
+    pi = (n01 + n11) / (n00 + n01 + n10 + n11)
+
+    def xlogy(x, y):
+        return x * np.log(y) if x > 0 else 0.0
+
+    ll_null = xlogy(n00 + n10, 1 - pi) + xlogy(n01 + n11, pi)
+    ll_alt = xlogy(n00, 1 - pi0) + xlogy(n01, pi0) + xlogy(n10, 1 - pi1) + xlogy(n11, pi1)
+    lr = max(-2 * (ll_null - ll_alt), 0.0)
+    return float(lr), float(1 - chi2.cdf(lr, df=1))
+
+
+def rolling_var_forecasts(r: pd.Series, alpha: float = 0.05, window: int = 250,
+                          t_df: int = 5, ewma_lambda: float = 0.94) -> pd.DataFrame:
+    """One-day-ahead VaR forecasts (positive = loss) from several models.
+
+    Every forecast for day t uses only returns up to day t-1.
+      Historical       empirical quantile of the last `window` days
+      Normal           rolling mean and std, normal quantile
+      Student-t        rolling mean and std, t quantile scaled to unit variance
+                       (the distribution used by the Monte Carlo engine,
+                       evaluated in closed form so there is no simulation noise)
+      EWMA (RiskMetrics) exponentially weighted variance, lambda = 0.94, normal
+    """
+    from scipy.stats import norm
+    from scipy.stats import t as student_t
+    mean = r.rolling(window).mean()
+    sd = r.rolling(window).std(ddof=1)
+    t_q = student_t.ppf(alpha, t_df) * np.sqrt((t_df - 2) / t_df)
+    ewma_var = (r ** 2).ewm(alpha=1 - ewma_lambda, adjust=False).mean()
+    out = pd.DataFrame({
+        "Historical": -r.rolling(window).quantile(alpha),
+        "Normal": -(mean + sd * norm.ppf(alpha)),
+        "Student-t": -(mean + sd * t_q),
+        "EWMA": -(np.sqrt(ewma_var) * norm.ppf(alpha)),
+    })
+    out.loc[out.index[:window], "EWMA"] = np.nan   # same burn-in for every model
+    return out.shift(1).dropna()
+
+
+def _verdict(n: int, x: int, alpha: float, p_uc: float, p_ind: float, p_cc: float) -> str:
+    if n < 100:
+        return "Not enough data"
+    if p_uc < 0.05:
+        return "Underestimates risk" if x > alpha * n else \
+               "Overestimates risk"
+    if p_ind < 0.05:
+        return "Breaches cluster"
+    if p_cc < 0.05:
+        return "Borderline: fails joint test"
+    return "Passes all tests"
+
+
 def var_backtest(r: pd.Series, alpha: float = 0.05, window: int = 250) -> dict:
-    """Rolling 1-day historical VaR, re-estimated each day from the previous
-    `window` days only, compared with the return that actually happened."""
-    var = (-r.rolling(window).quantile(alpha)).shift(1).dropna()
-    actual = r.reindex(var.index)
-    exceptions = actual < -var
-    n, x = len(var), int(exceptions.sum())
-    lr, pval = kupiec_pof(n, x, alpha)
+    """Backtest every VaR model in `rolling_var_forecasts` against what
+    actually happened. Returns a summary table plus the series for charts."""
+    from scipy.stats import chi2
+    forecasts = rolling_var_forecasts(r, alpha, window)
+    actual = r.reindex(forecasts.index)
+    rows, exceptions = {}, {}
+    for model in forecasts.columns:
+        exc = actual < -forecasts[model]
+        n, x = len(exc), int(exc.sum())
+        lr_uc, p_uc = kupiec_pof(n, x, alpha)
+        lr_ind, p_ind = christoffersen_independence(exc)
+        lr_cc = lr_uc + lr_ind
+        p_cc = float(1 - chi2.cdf(lr_cc, df=2))
+        rows[model] = {
+            "Breaches": x, "Expected": alpha * n, "Breach rate": x / n if n else np.nan,
+            "Kupiec p-value": p_uc, "Independence p-value": p_ind,
+            "Conditional coverage p-value": p_cc,
+            "Verdict": _verdict(n, x, alpha, p_uc, p_ind, p_cc),
+        }
+        exceptions[model] = exc
+    table = pd.DataFrame(rows).T
+    hist = rows["Historical"]
     return {
-        "var": var, "actual": actual, "exceptions": exceptions,
-        "n_obs": n, "n_exceptions": x, "expected": alpha * n,
-        "exception_rate": x / n if n else np.nan,
-        "kupiec_lr": lr, "kupiec_pvalue": pval,
-        "verdict": ("Not enough data" if n < 100 else
-                    "Model OK (exceptions consistent with the confidence level)" if pval >= 0.05 else
-                    "Model underestimates risk (too many exceptions)" if x > alpha * n else
-                    "Model overestimates risk (too few exceptions)"),
+        "table": table, "forecasts": forecasts, "actual": actual,
+        "exceptions": pd.DataFrame(exceptions), "n_obs": len(actual),
+        # convenience fields for the historical model (used by insights / summary)
+        "var": forecasts["Historical"], "n_exceptions": hist["Breaches"],
+        "expected": hist["Expected"], "exception_rate": hist["Breach rate"],
+        "kupiec_pvalue": hist["Kupiec p-value"], "verdict": hist["Verdict"],
     }

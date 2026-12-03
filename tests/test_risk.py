@@ -127,6 +127,80 @@ def test_var_backtest_on_iid_normal_is_calibrated():
     assert res["var"].iloc[0] == pytest.approx(-np.quantile(r.iloc[pos - 250:pos], 0.05), rel=1e-6)
 
 
+def test_var_backtest_covers_every_model():
+    # Review finding: only the historical model used to be validated.
+    rng = np.random.default_rng(6)
+    r = pd.Series(rng.normal(0, 0.01, 2000), index=_dates(2000))
+    res = risk.var_backtest(r, 0.05)
+    assert set(res["table"].index) == {"Historical", "Normal", "Student-t", "EWMA"}
+    for model in res["table"].index:          # all are well specified for iid normal data
+        assert res["table"].loc[model, "Kupiec p-value"] > 0.01, model
+    # every model is scored on exactly the same days
+    assert res["exceptions"].notna().all().all()
+
+
+def test_var_backtest_flags_volatility_regime_change():
+    # calm then turbulent: static-window models lag, EWMA adapts quickly
+    rng = np.random.default_rng(7)
+    r = pd.Series(np.r_[rng.normal(0, 0.005, 1000), rng.normal(0, 0.02, 400)], index=_dates(1400))
+    tbl = risk.var_backtest(r, 0.05)["table"]
+    assert tbl.loc["Normal", "Breaches"] > tbl.loc["EWMA", "Breaches"]
+
+
+def test_christoffersen_detects_clustering():
+    iid = pd.Series(np.random.default_rng(1).random(2000) < 0.05)
+    clustered = pd.Series(np.zeros(2000, dtype=bool))
+    for start in range(100, 2000, 200):   # ten clusters of ten breaches in a row
+        clustered.iloc[start:start + 10] = True
+    assert risk.christoffersen_independence(iid)[1] > 0.05
+    assert risk.christoffersen_independence(clustered)[1] < 0.001
+
+
+def test_monte_carlo_cannot_lose_more_than_100_percent():
+    # Review finding: normal / t *simple* returns could fall below -100%.
+    rng = np.random.default_rng(3)
+    rets = pd.DataFrame(np.clip(rng.normal(0, 0.25, (500, 2)), -0.9, None), columns=["A", "B"])
+    w = pd.Series({"A": 0.5, "B": 0.5})
+    sims = risk.simulate_portfolio_returns(rets, w, n_sims=50_000, horizon_days=21, dist="t", df=3)
+    assert sims.min() >= -1.0
+
+
+def test_monte_carlo_uses_constant_weights_like_historical():
+    # Review finding: MC was buy-and-hold over the horizon while historical VaR
+    # compounds constant-weight daily portfolio returns. With one asset up 1%
+    # every day and one down 1%, a daily-rebalanced 50/50 mix earns ~0 each day,
+    # whereas buy-and-hold drifts. Both engines must now agree.
+    n = 300
+    rets = pd.DataFrame({"A": np.full(n, 0.01), "B": np.full(n, -0.01)}, index=_dates(n))
+    w = pd.Series({"A": 0.5, "B": 0.5})
+    hist_10d = (1 + risk.portfolio_returns(rets, w)).rolling(10).apply(np.prod, raw=True).dropna() - 1
+    sims = risk.simulate_portfolio_returns(rets, w, n_sims=2000, horizon_days=10, dist="normal")
+    log_mix = 0.5 * np.expm1(np.log1p(0.01)) + 0.5 * np.expm1(np.log1p(-0.01))
+    assert np.allclose(sims, (1 + log_mix) ** 10 - 1, atol=1e-4)   # 1e-12 jitter in the Cholesky
+    assert np.allclose(hist_10d, (1 + log_mix) ** 10 - 1, atol=1e-9)
+    buy_and_hold = 0.5 * 1.01 ** 10 + 0.5 * 0.99 ** 10 - 1
+    assert abs(sims.mean() - buy_and_hold) > 1e-4
+
+
+def test_mc_confidence_interval_shrinks_with_more_scenarios():
+    rng = np.random.default_rng(4)
+    rets = pd.DataFrame(rng.normal(0, 0.01, (1000, 2)), columns=["A", "B"])
+    w = pd.Series({"A": 0.5, "B": 0.5})
+    small = risk.simulate_portfolio_returns(rets, w, n_sims=2_000)
+    big = risk.simulate_portfolio_returns(rets, w, n_sims=200_000)
+    lo_s, hi_s = risk.quantile_confidence_interval(small, 0.05)
+    lo_b, hi_b = risk.quantile_confidence_interval(big, 0.05)
+    assert hi_b - lo_b < (hi_s - lo_s) / 4
+    assert lo_b < -np.quantile(big, 0.05) < hi_b
+
+
+def test_sharpe_standard_definition():
+    r = pd.Series([0.01, -0.005, 0.002, 0.004] * 100)
+    rf = 0.02
+    d = (1 + rf) ** (1 / 252) - 1
+    assert risk.sharpe_ratio(r, rf) == pytest.approx((r - d).mean() / r.std() * np.sqrt(252))
+
+
 def test_sortino_ignores_upside():
     up = pd.Series([0.02, -0.01] * 100)
     more_up = pd.Series([0.05, -0.01] * 100)

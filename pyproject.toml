@@ -1,6 +1,6 @@
 [project]
 name = "portfolio-risk-lab"
-version = "1.0.0"
+version = "1.1.0"
 description = "Portfolio risk analytics, optimization and stress testing (Streamlit)"
 requires-python = ">=3.10"
 readme = "README.md"

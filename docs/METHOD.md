@@ -1,11 +1,14 @@
 ## How every number is calculated
 
-All metrics use **simple daily returns** of adjusted close prices (dividends included), `r_t = P_t / P_{t-1} - 1`. "Annualised" means scaled by 252 trading days. The portfolio is assumed to hold its target weights every day.
+All metrics use **simple daily returns** of adjusted close prices (dividends included), `r_t = P_t / P_{t-1} - 1`. "Annualised" means scaled by 252 trading days. The portfolio is assumed to hold its target weights every day (constant weights). Every VaR method uses this same assumption, so their numbers are directly comparable.
+
+**Data cleaning.** Isolated missing quotes are carried forward for at most 3 days, and only inside each asset's own history: a newer asset is never back-filled. All statistics then use the days on which *every* holding has a price (complete-case). This keeps the covariance matrix internally consistent. If a young holding shortens the sample, the app says which one and by how much.
 
 ### Risk dashboard
 
 | Metric | Formula | What it tells you |
 |---|---|---|
+| **Sharpe ratio** | `mean(r − r_f) / std(r) × √252`, with the annual risk-free rate converted to a daily rate | Return per unit of risk. Sortino is the same but divides by downside deviation only. |
 | **Volatility** | `std(daily portfolio returns) × √252` | How much the value typically swings in a year. 15% means a normal year lands within roughly ±15% of the average. |
 | **Beta** | `Cov(portfolio, market) / Var(market)` | How strongly you move with the market. 1.2 means about 20% more movement than the market. |
 | **Correlation** | Pearson correlation of daily returns | +1 means two holdings move together, 0 unrelated, −1 opposite. High correlations mean diversification isn't helping. |
@@ -13,7 +16,7 @@ All metrics use **simple daily returns** of adjusted close prices (dividends inc
 | **Max drawdown** | `min(wealth / running peak − 1)` | The worst fall from a peak to a later low. The pain an investor would actually have felt. |
 | **Historical VaR** | `−quantile(past returns, 5%)` | "On the worst 5% of past days, we lost at least this much." Uses no distribution assumption. Multi-day VaR uses overlapping compounded windows, not √time scaling. |
 | **Parametric VaR** | `−(μ + σ·z₀.₀₅)` | The textbook bell-curve answer. Shown as a baseline: it usually understates real tail risk. |
-| **Monte Carlo VaR** | Simulate N scenarios from the historical mean and covariance (normal or Student-t), compound over the horizon, take the 5% quantile | Can explore scenarios that never happened. Only as good as its assumed distribution. |
+| **Monte Carlo VaR** | Simulate N scenarios of daily asset **log** returns from their historical mean and covariance (normal, or Student-t scaled to the same covariance). Convert with `eˣ − 1`, so no asset can lose more than 100%. Compound the constant-weight portfolio over the horizon and take the 5% quantile. A batch-means 95% confidence interval shows the simulation noise. | Can explore scenarios that never happened. Only as good as its assumed distribution. |
 | **Expected shortfall (CVaR)** | Average loss on days worse than the VaR | Answers "when it's bad, how bad?" Regulators (Basel FRTB) moved from VaR to ES for this reason. |
 | **Risk contribution** | `RCᵢ = wᵢ (Σw)ᵢ / σ_p`, and `Σ RCᵢ = σ_p` | Euler decomposition: which holding is responsible for how much of the volatility. A 10% position can be 30%+ of the risk. |
 
@@ -23,16 +26,22 @@ All metrics use **simple daily returns** of adjusted close prices (dividends inc
 - **Minimum variance.** `min wᵀΣw` subject to `Σw = 1` and the caps.
 - **Target volatility.** `max μᵀw` subject to `wᵀΣw ≤ σ²_target` and the caps (a convex second-order cone problem, solved with cvxpy).
 - **Max Sharpe.** Found by tracing the constrained efficient frontier and picking the highest `μᵀw / σ`. (The standard convex reformulation doesn't hold under sector caps, so we scan.)
-- **Risk parity.** Each holding contributes the same share of risk. Solved as the convex problem `min ½wᵀΣw − Σ bᵢ log wᵢ` (Spinu 2013), then rescaled. Custom risk budgets `bᵢ` are supported.
+- **Risk parity.** Each holding contributes the same share of risk. Solved as the convex problem `min ½wᵀΣw − Σ bᵢ log wᵢ` (Spinu 2013), then rescaled. Custom risk budgets `bᵢ` are supported. If weight or sector caps make exact parity impossible, it finds the feasible portfolio whose risk shares are closest to the budgets (least squares with SLSQP), then projects it exactly onto the constraints. The app reports the remaining gap.
 - **Constraints.** Long only, min/max weight per holding, and max weight per sector. Infeasible combinations (e.g. 3 assets with a 20% cap) are caught with a clear message.
 
 ### Rebalancer
 
-Current weight = `shares × price / total value`. If any holding has drifted further than the tolerance band from its target, trade every holding back to target. Shares are rounded to whole numbers, and cost = `|trade value| × cost (bps)`. Turnover = `Σ|trades| / 2 / value`.
+Current weight = `shares × price / total value`. If any holding has drifted further than the tolerance band from its target, trade every holding back to target. Cost = `|trade value| × cost (bps)`. Turnover = `Σ|trades| / 2 / value`.
+
+Guarantees (tested on 200 random portfolios):
+- **Costs are funded inside the portfolio.** The amount reinvested is `total − costs`, solved as a fixed point, so trades plus costs always fit.
+- **Cash never goes negative.** With whole shares, buys are rounded down. If rounding still leaves a shortfall, the most overweight buy is trimmed one share at a time.
+- **No short positions.** A sell can never exceed the shares held.
 
 ### Backtest
 
-- **Walk-forward.** On each rebalance date the strategy sees only the previous 252 trading days, strictly before that date. A unit test checks this.
+- **Walk-forward.** On each rebalance date the strategy sees exactly the previous 252 trading days, strictly before that date. If there isn't enough history for a full training window, the backtest stops with an error rather than silently training on less. Unit tests check both rules.
+- **Same constraints everywhere.** Weight and sector caps apply to every optimizing strategy, including risk parity.
 - **Drift.** Between rebalances, weights move with prices; they are not reset daily.
 - **Costs.** Every trade, including the first purchase, pays `cost_bps` on the amount traded. The table shows the *cost drag*: CAGR with zero costs minus CAGR with costs.
 - **In-sample comparison.** The dotted "cheat" line uses Max Sharpe weights computed on the *whole* backtest period. That is look-ahead bias, and the gap between it and the walk-forward line shows how much a naive backtest flatters itself.
@@ -55,6 +64,29 @@ Current weight = `shares × price / total value`. If any holding has drifted fur
 
 ## Model validation
 
-**VaR backtest.** Each day, 1-day historical VaR is estimated from the previous 250 trading days only, then compared with the next day's actual return. A *breach* is a day that lost more than the VaR. At 95% confidence you expect breaches on about 5% of days.
+**VaR backtest.** Each day, four models forecast the next day's 1-day VaR using only past data:
 
-**Kupiec proportion-of-failures test.** The likelihood ratio `LR = −2 ln[(1−p)^(n−x) p^x] + 2 ln[(1−x/n)^(n−x) (x/n)^x]` follows a χ² distribution with 1 degree of freedom under the null hypothesis that the true breach rate is `p`. A p-value below 0.05 means the model is miscalibrated: there are too many breaches (risk is underestimated) or too few (it is overestimated). This is the same idea as the Basel "traffic light" test banks use for their VaR models.
+| Model | Forecast |
+|---|---|
+| Historical | Empirical quantile of the last 250 days |
+| Normal | Rolling mean and standard deviation, normal quantile |
+| Student-t (5 df) | Same moments, t quantile scaled to unit variance. This is the Monte Carlo engine's distribution, evaluated exactly so the test isn't blurred by simulation noise. |
+| EWMA (RiskMetrics) | Exponentially weighted variance, λ = 0.94, normal quantile. It reacts quickly to volatility changes. |
+
+A *breach* is a day that lost more than the forecast. Every model is scored on exactly the same days.
+
+**Kupiec (1995) unconditional coverage.** `LR_uc = −2 ln[(1−p)^(n−x) p^x] + 2 ln[(1−x/n)^(n−x) (x/n)^x] ~ χ²(1)`. It tests whether the breach rate equals `p`.
+
+**Christoffersen (1998) independence.** This test fits a two-state Markov chain to the breach sequence and checks whether a breach today makes one tomorrow more likely. A model can have the right *number* of breaches and still fail here, because breaches bunched together mean the model reacts too slowly to new volatility. **Conditional coverage** combines the two tests: `LR_cc = LR_uc + LR_ind ~ χ²(2)`.
+
+A p-value below 0.05 rejects the model. These are the same ideas behind the Basel "traffic light" framework banks use for their VaR models.
+
+Note: at 95% confidence a unit-variance Student-t quantile (−1.56) is actually *smaller* than the normal one (−1.64). Fat-tailed distributions have thinner "shoulders", so they only predict bigger losses further out, at 99% and beyond. The backtest makes this visible.
+
+## Testing
+
+- **Unit tests** compare the maths with known closed-form answers, such as inverse-variance weights, the Euler decomposition summing to volatility, and Kupiec p-values.
+- **Property tests** check that the rebalancer keeps its invariants on 200 random portfolios.
+- **Regression test** compares headline numbers on a frozen price file (`tests/fixtures/prices.csv`) with stored golden values, so a refactor can't change results silently.
+- **App smoke tests** run the whole Streamlit app headlessly for every template portfolio.
+- **CI** runs lint and tests on Python 3.10, 3.11 and 3.13, using both pinned and latest-compatible dependencies.

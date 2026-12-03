@@ -111,3 +111,46 @@ def test_buy_and_hold_has_zero_turnover():
     p = _prices()[["A"]]
     res = bt.run_backtest(p, lambda h: pd.Series({"A": 1.0}), None)
     assert res["avg_turnover"] == 0.0
+
+
+def test_backtest_refuses_to_shorten_training_window():
+    # Review finding: too little history used to silently shrink the lookback.
+    p = _prices(n=200)
+    with pytest.raises(ValueError, match="training data"):
+        bt.run_backtest(p, lambda h: pd.Series({"A": 0.5, "B": 0.5}), "ME", lookback_days=252)
+
+
+def test_every_training_window_is_full_length():
+    p = _prices(n=700)
+    sizes = []
+
+    def fn(hist):
+        sizes.append(len(hist))
+        return pd.Series({"A": 0.5, "B": 0.5})
+
+    bt.run_backtest(p, fn, "ME", lookback_days=252)
+    assert sizes and all(s == 252 for s in sizes)
+
+
+def test_risk_parity_strategy_respects_constraints():
+    # Review finding: risk parity ignored the constraints in the backtest.
+    from riskkit import optimize as opt
+    p = sample_prices(["SPY", "TLT", "SHY"], "2015-01-01", "2020-12-31")
+    cons = opt.Constraints(max_weight=0.45)
+    res = bt.run_backtest(p, bt.strategy("Risk parity", cons=cons), "QE")
+    assert (res["weights"].max(axis=1) <= 0.45 + 1e-6).all()
+
+
+def test_clean_prices_fills_short_gaps_only_inside_history():
+    from riskkit.data import clean_prices, coverage_report
+    idx = pd.bdate_range("2020-01-01", periods=12)
+    df = pd.DataFrame({
+        "OLD": [1, 2, np.nan, 4, np.nan, np.nan, np.nan, np.nan, 9, 10, 11, 12],
+        "NEW": [np.nan] * 6 + [1, 2, 3, 4, 5, 6],
+    }, index=idx, dtype=float)
+    out = clean_prices(df, max_gap_days=3)
+    assert out["OLD"].iloc[2] == 2                 # 1-day gap filled
+    assert out["OLD"].iloc[4:8].isna().sum() == 1  # 4-day gap: only 3 filled
+    assert out["NEW"].iloc[:6].isna().all()        # never back-filled before launch
+    cov = coverage_report(df, ["OLD", "NEW"], idx[0])
+    assert cov.loc["NEW", "Coverage"] == pytest.approx(0.5)

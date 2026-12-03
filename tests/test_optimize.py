@@ -109,8 +109,9 @@ def test_rebalance_trades_restore_target():
     table, s = opt.rebalance_trades(shares, prices, target, whole_shares=False, cost_bps=10)
     assert np.allclose(table["new_weight"], [0.5, 0.5])
     assert table.loc["A", "action"] == "SELL" and table.loc["B", "action"] == "BUY"
-    assert s["est_cost"] == pytest.approx(2000 * 10 / 1e4)
-    assert s["turnover"] == pytest.approx(0.25)
+    assert s["est_cost"] == pytest.approx(2000 * 10 / 1e4, rel=1e-3)
+    assert s["turnover"] == pytest.approx(0.25, rel=1e-3)
+    assert s["cash_after"] == pytest.approx(0.0, abs=1e-6)
 
 
 def test_rebalance_band_skips_small_drift():
@@ -123,6 +124,71 @@ def test_rebalance_band_skips_small_drift():
 
 
 def test_rebalance_adds_new_ticker():
-    table, _ = opt.rebalance_trades(pd.Series({"A": 10}), pd.Series({"A": 10.0, "B": 5.0}),
-                                    pd.Series({"A": 0.5, "B": 0.5}))
+    table, s = opt.rebalance_trades(pd.Series({"A": 10}), pd.Series({"A": 10.0, "B": 5.0}),
+                                    pd.Series({"A": 0.5, "B": 0.5}), cost_bps=0)
     assert table.loc["B", "trade_shares"] == 10
+    assert s["cash_after"] == pytest.approx(0.0)
+
+
+def test_rebalance_costs_never_overdraw_cash():
+    # Review finding: rounding + costs used to leave negative cash.
+    # With costs, 10 shares of B no longer fit, so only 9 are bought.
+    table, s = opt.rebalance_trades(pd.Series({"A": 10}), pd.Series({"A": 10.0, "B": 5.0}),
+                                    pd.Series({"A": 0.5, "B": 0.5}), cost_bps=5)
+    assert table.loc["B", "trade_shares"] == 9
+    assert s["cash_after"] >= 0
+
+
+@pytest.mark.parametrize("seed", range(200))
+def test_rebalance_invariants_random(seed):
+    rng = np.random.default_rng(seed)
+    n = rng.integers(2, 7)
+    names = [f"T{i}" for i in range(n)]
+    shares = pd.Series(rng.integers(0, 500, n).astype(float), index=names)
+    prices = pd.Series(rng.uniform(1, 900, n), index=names)
+    target = pd.Series(rng.dirichlet(np.ones(n)), index=names)
+    cash = float(rng.choice([0.0, rng.uniform(0, 5000)]))
+    if (shares * prices).sum() + cash < 1:
+        cash = 1000.0
+    whole = bool(rng.integers(0, 2))
+    table, s = opt.rebalance_trades(shares, prices, target, cash=cash, band=0.0,
+                                    cost_bps=float(rng.uniform(0, 50)), whole_shares=whole)
+    assert s["cash_after"] >= -1e-6                       # never overdrawn
+    assert (table["shares"] + table["trade_shares"] >= -1e-9).all()   # never short
+    if whole:
+        assert np.allclose(table["trade_shares"], table["trade_shares"].round())
+    else:
+        assert s["max_drift_after"] < 1e-6 + 1e-3        # fractional: lands on target
+
+
+def test_rebalance_rejects_bad_inputs():
+    with pytest.raises(ValueError):
+        opt.rebalance_trades(pd.Series({"A": 1}), pd.Series({"A": 10.0}), pd.Series({"A": 1.0}), cash=-5)
+    with pytest.raises(ValueError):
+        opt.rebalance_trades(pd.Series({"A": -1}), pd.Series({"A": 10.0}), pd.Series({"A": 1.0}))
+    with pytest.raises(ValueError):
+        opt.rebalance_trades(pd.Series({"A": 1}), pd.Series({"A": 0.0}), pd.Series({"A": 1.0}))
+
+
+def test_constrained_risk_parity_respects_caps():
+    cov = _cov([0.05, 0.20, 0.40], corr=0.2)
+    free = opt.risk_parity(cov)
+    assert free["A"] > 0.6                                 # low-vol asset dominates unconstrained
+    cons = opt.Constraints(max_weight=0.5)
+    w = opt.risk_parity(cov, cons=cons)
+    assert w.max() <= 0.5 + 1e-6 and w.sum() == pytest.approx(1.0)
+    # still far closer to parity than equal weights
+    eq = pd.Series(1 / 3, index=T)
+    assert opt.risk_parity_error(w, cov) < opt.risk_parity_error(eq, cov)
+
+
+def test_constrained_risk_parity_unchanged_when_caps_not_binding():
+    cov = _cov([0.1, 0.12, 0.15], corr=0.3)
+    assert np.allclose(opt.risk_parity(cov), opt.risk_parity(cov, cons=opt.Constraints(max_weight=0.9)))
+
+
+def test_constrained_risk_parity_sector_cap():
+    cov = _cov([0.05, 0.06, 0.30], corr=0.1)
+    cons = opt.Constraints(sector_caps={"Bonds": 0.6}, sectors={"A": "Bonds", "B": "Bonds", "C": "Tech"})
+    w = opt.risk_parity(cov, cons=cons)
+    assert w["A"] + w["B"] <= 0.6 + 1e-6

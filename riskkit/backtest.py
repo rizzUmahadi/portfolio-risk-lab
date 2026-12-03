@@ -42,7 +42,11 @@ def run_backtest(prices: pd.DataFrame, weight_fn: WeightFn, freq: str | None = "
     """
     prices = prices.dropna()
     rets = prices.pct_change(fill_method=None).dropna()
-    start_pos = min(lookback_days, len(rets) - 1)
+    if len(rets) <= lookback_days + 20:
+        raise ValueError(
+            f"Backtest needs more than {lookback_days} days of training data plus a test period, "
+            f"but only {len(rets)} days of shared history are available.")
+    start_pos = lookback_days
     trade_days = rets.index[start_pos:]
     rb_dates = set(rebalance_dates(trade_days, freq))
 
@@ -112,7 +116,7 @@ def strategy(name: str, fixed_weights: pd.Series | None = None,
     if name == "Minimum variance":
         return lambda hist: opt.min_variance(opt.estimate_inputs(hist, shrinkage)[1], cons)
     if name == "Risk parity":
-        return lambda hist: opt.risk_parity(opt.estimate_inputs(hist, shrinkage)[1])
+        return lambda hist: opt.risk_parity(opt.estimate_inputs(hist, shrinkage)[1], cons=cons)
     if name == "Max Sharpe":
         def fn(hist):
             mu, cov = opt.estimate_inputs(hist, shrinkage)

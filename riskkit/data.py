@@ -193,3 +193,44 @@ def get_prices(tickers: list[str], start: str, end: str | None = None,
         if source == "live":
             raise
         return sample_prices(tickers, start, end), "sample"
+
+
+# ------------------------------------------------------------- data quality
+
+def clean_prices(prices: pd.DataFrame, max_gap_days: int = 3) -> pd.DataFrame:
+    """Fill short gaps (e.g. a missing quote or a one-off exchange holiday)
+    by carrying the last price forward for at most `max_gap_days` rows.
+
+    Gaps are only filled *inside* each series' own history, never before its
+    first price or after its last, so a newer asset is not back-filled with
+    invented data. A forward-filled day has a 0% return, which slightly
+    understates volatility, so the limit is kept small.
+    """
+    out = prices.sort_index().copy()
+    for col in out.columns:
+        s = out[col]
+        first, last = s.first_valid_index(), s.last_valid_index()
+        if first is None:
+            continue
+        inside = (out.index >= first) & (out.index <= last)
+        out.loc[inside, col] = s[inside].ffill(limit=max_gap_days)
+    return out
+
+
+def coverage_report(prices: pd.DataFrame, tickers: list[str], requested_start) -> pd.DataFrame:
+    """Per-ticker history available vs requested, to explain why a complete-case
+    sample may be shorter than asked for."""
+    requested_start = pd.Timestamp(requested_start)
+    window = prices.loc[prices.index >= requested_start, tickers]
+    total = len(window)
+    rows = {}
+    for t in tickers:
+        s = window[t]
+        first = s.first_valid_index()
+        rows[t] = {
+            "First price": first,
+            "Days available": int(s.notna().sum()),
+            "Coverage": s.notna().sum() / total if total else np.nan,
+            "Missing inside history": int(s.loc[first:].isna().sum()) if first is not None else total,
+        }
+    return pd.DataFrame(rows).T

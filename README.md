@@ -1,10 +1,7 @@
 # Portfolio Risk Lab
 
-![CI](https://github.com/OWNER/REPO/actions/workflows/ci.yml/badge.svg)
 ![Python](https://img.shields.io/badge/python-3.10%2B-blue)
 ![License: MIT](https://img.shields.io/badge/license-MIT-green)
-
-**Live demo:** _add your Streamlit Cloud link here_
 
 ![Risk dashboard](docs/img/risk-dashboard.png)
 
@@ -23,7 +20,7 @@ Built with **yfinance, pandas, NumPy, SciPy, cvxpy, Plotly and Streamlit**. The 
 ```bash
 git clone <your-repo-url> portfolio-risk && cd portfolio-risk
 python -m venv .venv && source .venv/bin/activate      # Windows: .venv\Scripts\activate
-pip install -r requirements.txt
+pip install -r requirements.txt          # or requirements-lock.txt for the exact tested versions
 streamlit run app.py
 ```
 
@@ -32,16 +29,23 @@ The app opens at http://localhost:8501. Prices come from Yahoo Finance and are c
 Run the tests:
 
 ```bash
-pytest -q        # 52 tests: the math against known answers, plus end-to-end app smoke tests
+pytest -q        # ~270 tests: closed-form checks, property tests, a golden-value regression test, app smoke tests
 ruff check .     # lint (also runs in GitHub Actions on every push)
 ```
 
 ## Project layout
 
 ```
-app.py                 Streamlit UI: risk / optimizer / stress / methodology tabs
+app.py                 Streamlit entry point: wires the views together
 ui.py                  styling, number formatting and chart helpers
-riskkit/
+views/
+  sidebar.py           portfolio input and settings
+  context.py           validation, data loading, shared results
+  risk_tab.py          risk dashboard
+  optimizer_tab.py     optimizer, rebalancer, backtest
+  stress_tab.py        historical and custom stress tests
+  cache.py, export.py  cached calculations, Excel report
+riskkit/               the maths: no Streamlit imports, fully unit tested
   data.py              yfinance download, disk cache, offline synthetic data
   risk.py              volatility, beta, correlation, drawdown, VaR/ES, risk contribution
   optimize.py          min variance, target vol, max Sharpe, risk parity, constraints, rebalancing
@@ -49,9 +53,10 @@ riskkit/
   stress.py            historical crisis replay, factor betas, custom shock scenarios
   insights.py          rule-based plain-English takeaways
   report.py            Excel export
-.github/workflows/     CI: lint + tests on Python 3.10 and 3.12
-tests/                 pytest suite
-docs/METHOD.md         formulas and caveats (also shown in the app's "Method notes" tab)
+.github/workflows/     CI: lint + tests on Python 3.10, 3.11, 3.13 (pinned and latest deps)
+tests/                 pytest suite; fixtures/ holds a frozen price file and golden values
+requirements-lock.txt  exact versions the test suite was verified with
+docs/METHOD.md         formulas and caveats (also shown in the app's Methodology tab)
 ```
 
 ## What's calculated, and how
@@ -59,12 +64,13 @@ docs/METHOD.md         formulas and caveats (also shown in the app's "Method not
 See **[docs/METHOD.md](docs/METHOD.md)** for every formula. The design choices most worth knowing:
 
 - **Risk contribution** uses the Euler decomposition `RCᵢ = wᵢ(Σw)ᵢ/σ_p`, so contributions add up exactly to portfolio volatility.
-- **Monte Carlo VaR** can use a Student-t distribution, because normal distributions understate crashes. The app shows historical, normal and simulated VaR side by side so you can see the gap.
+- **Monte Carlo VaR** simulates log returns (no asset can lose more than 100%) with the same constant-weight assumption as historical VaR, so the two are comparable. It can use a Student-t distribution, and it reports a confidence interval for its own simulation noise.
 - **Multi-day historical VaR** uses overlapping compounded windows of real returns rather than √time scaling.
 - **Max Sharpe with sector caps** is found by scanning the constrained efficient frontier, because the usual convex trick breaks under those caps.
 - **Risk parity** is solved as the convex problem `min ½wᵀΣw − Σbᵢ log wᵢ`, which also supports custom risk budgets.
 - **The backtest is walk-forward.** The optimizer only sees data from before each rebalance date, and a unit test enforces this. Costs are charged on every trade, and an in-sample "cheat" line shows how much look-ahead bias inflates results.
-- **VaR is validated, not just reported.** Rolling 1-day VaR uses only the previous 250 days and is compared with what happened next. The Kupiec proportion-of-failures test then checks whether the breach rate matches the confidence level, which is how banks backtest VaR.
+- **VaR is validated, not just reported.** Four models (historical, normal, Student-t and EWMA) forecast each day's VaR from past data only. The Kupiec test checks the breach count, and the Christoffersen test checks whether breaches cluster.
+- **The rebalancer can't overdraw.** Costs are funded inside the portfolio, buys round down, and sells never exceed holdings. Property tests check this on 200 random portfolios.
 - **Stress tests** replay actual crisis-window returns. A holding with no history in a window, such as an ETF launched later, is estimated from its equity and rate betas and flagged as *proxied*.
 
 ## Limitations (read before an interview)
@@ -90,7 +96,7 @@ _Screenshots use the built-in synthetic data mode._
 
 1. Push this folder to a public GitHub repository.
 2. Go to [share.streamlit.io](https://share.streamlit.io), click **Create app**, pick the repository, and set the main file to `app.py`.
-3. Put the live link at the top of this README and on your resume, and replace `OWNER/REPO` in the CI badge.
+3. Add the live link at the top of this README and on your resume, plus the CI badge: `![CI](https://github.com/<you>/<repo>/actions/workflows/ci.yml/badge.svg)`.
 
 ## Talking points
 

@@ -64,6 +64,21 @@ def fmt(spec: str):
     return lambda v: "–" if v is None or pd.isna(v) else spec.format(v)
 
 
+def text_table(df: pd.DataFrame, formats: dict) -> tuple[pd.DataFrame, dict]:
+    """Pre-format numeric columns as right-aligned text with "–" for missing values.
+
+    st.dataframe prints missing numbers as "None", which reads like a bug in a
+    finance table. Returns (display frame, column_config) for st.dataframe."""
+    out = df.copy().astype(object)
+    cfg = {}
+    for col, f in formats.items():
+        if col in out:
+            fn = f if callable(f) else fmt(f)
+            out[col] = [fn(v) for v in df[col]]
+            cfg[col] = st.column_config.TextColumn(alignment="right")
+    return out, cfg
+
+
 def num(x, d: int = 2) -> str:
     return "n/a" if x is None or pd.isna(x) else f"{x:.{d}f}"
 
