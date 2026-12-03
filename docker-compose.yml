@@ -1,0 +1,20 @@
+# docker compose up  ->  app on http://localhost:8501, API docs on http://localhost:8000/docs
+services:
+  app:
+    build: .
+    ports: ["8501:8501"]
+    volumes: [riskkit-data:/data]
+  api:
+    build: .
+    command: ["uvicorn", "api.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    ports: ["8000:8000"]
+    volumes: [riskkit-data:/data]
+  monitor:
+    # runs every limit check once a day; logs show breaches
+    build: .
+    command: ["sh", "-c", "while true; do python -m api.monitor; sleep 86400; done"]
+    volumes: [riskkit-data:/data]
+    depends_on: [api]
+
+volumes:
+  riskkit-data:

@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.4.0 (2026-12-03): API, Docker and monitoring
+
+- **FastAPI service** (`api/`): `/risk`, `/optimize` (all seven methods), `/stress`, `/forecast/volatility`, `/regimes`. Inputs are validated with pydantic; bad inputs return 422 with a plain message. Interactive docs at `/docs`. The API calls the same `riskkit` functions as the app, and a test checks that its numbers match the library exactly.
+- **Monitoring**: save portfolios with risk limits (volatility, VaR, drawdown, beta, largest risk share, GARCH forecast volatility, stressed regime). `POST /portfolios/{id}/check` evaluates them and records the result; `/history` lists past checks. `python -m api.monitor` checks every saved portfolio and exits with code 1 on any breach, for cron or CI. Storage is SQLite.
+- **Docker**: one image, with `docker compose up` starting the app, the API and a daily monitor job. It runs as a non-root user with a health check. CI builds the image and calls the API inside it.
+- The lock file now includes the API packages.
+
 ## 1.3.0 (2026-12-03): forecasting and regimes
 
 - New **Forecasts & regimes** tab.

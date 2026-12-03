@@ -1,0 +1,259 @@
+"""Framework-free service layer: turns validated requests into riskkit results.
+
+The Streamlit app and this API share the same maths (riskkit) and the same
+data rules (clean_prices, complete-case returns), so their numbers match.
+"""
+
+from __future__ import annotations
+
+import math
+import time
+from dataclasses import dataclass
+from functools import lru_cache
+
+import numpy as np
+import pandas as pd
+
+from riskkit import forecast as fc
+from riskkit import optimize as opt
+from riskkit import regimes as rg
+from riskkit import risk, stress
+from riskkit.data import RATES_TICKER, clean_prices, get_prices, sector_of
+
+from .schemas import Limits, OptimizeIn, PortfolioIn, RegimesIn, RiskIn, StressIn
+
+HISTORY_START = "2006-01-01"
+MIN_DAYS = 60
+CACHE_SECONDS = 6 * 3600
+
+
+class InputError(ValueError):
+    """The request is valid JSON but can't be computed (unknown ticker, too little data...)."""
+
+
+# ------------------------------------------------------------------ data
+
+@lru_cache(maxsize=32)
+def _load(tickers: tuple[str, ...], source: str, bucket: int) -> tuple[pd.DataFrame, str]:
+    raw, used = get_prices(list(tickers), HISTORY_START, None, source)
+    return clean_prices(raw), used
+
+
+def load_prices(tickers: list[str], source: str) -> tuple[pd.DataFrame, str]:
+    # `bucket` changes every CACHE_SECONDS, which expires the cache
+    return _load(tuple(sorted(set(tickers))), source, int(time.time() // CACHE_SECONDS))
+
+
+@dataclass
+class Portfolio:
+    weights: pd.Series
+    prices_all: pd.DataFrame
+    asset_prices: pd.DataFrame        # risk window, complete case
+    benchmark: str
+    value: float
+    source: str
+
+
+def load_portfolio(p: PortfolioIn) -> Portfolio:
+    w = pd.Series(p.holdings, dtype=float)
+    w = w / w.sum()
+    tickers = list(w.index)
+    prices_all, used = load_prices(tickers + [p.benchmark, RATES_TICKER], p.source)
+    missing = [t for t in tickers + [p.benchmark] if t not in prices_all or prices_all[t].dropna().empty]
+    if missing:
+        raise InputError(f"No price data for: {', '.join(missing)}")
+    start = pd.Timestamp.today().normalize() - pd.DateOffset(years=p.lookback_years)
+    asset_prices = prices_all.loc[prices_all.index >= start, tickers].dropna()
+    if len(asset_prices) < MIN_DAYS:
+        raise InputError("Not enough overlapping price history for these holdings.")
+    return Portfolio(w, prices_all, asset_prices, p.benchmark, p.portfolio_value, used)
+
+
+def _meta(pf: Portfolio) -> dict:
+    return {"source": pf.source, "start": pf.asset_prices.index[0].date().isoformat(),
+            "end": pf.asset_prices.index[-1].date().isoformat(), "days": len(pf.asset_prices),
+            "weights": pf.weights.to_dict()}
+
+
+def clean(obj):
+    """Make results JSON-safe: numpy scalars to Python, NaN/inf to None."""
+    if isinstance(obj, dict):
+        return {str(k): clean(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [clean(v) for v in obj]
+    if isinstance(obj, pd.Series):
+        return clean(obj.to_dict())
+    if isinstance(obj, pd.DataFrame):
+        return clean(obj.to_dict(orient="index"))
+    if isinstance(obj, (pd.Timestamp,)):
+        return obj.isoformat()
+    if isinstance(obj, np.generic):
+        obj = obj.item()
+    if isinstance(obj, float) and not math.isfinite(obj):
+        return None
+    return obj
+
+
+# ------------------------------------------------------------------ endpoints
+
+def risk_metrics(req: RiskIn) -> dict:
+    pf = load_portfolio(req)
+    bench = pf.prices_all.loc[pf.asset_prices.index, pf.benchmark]
+    rep = risk.risk_report(pf.asset_prices, pf.weights, bench, pf.value, alpha=1 - req.confidence,
+                           horizon_days=req.horizon_days, n_sims=req.n_sims, mc_dist=req.mc_dist)
+    lo, hi = rep["mc_var_ci"]
+    rc = rep["risk_contrib"]
+    return clean({
+        "meta": _meta(pf),
+        "annual_return": rep["ann_return"], "annual_volatility": rep["ann_vol"],
+        "sharpe_rf0": rep["sharpe"], "beta": rep["beta"],
+        "max_drawdown": rep["drawdown"].max_drawdown,
+        "diversification_ratio": rep["diversification_ratio"],
+        "average_correlation": rep["avg_corr"],
+        "var": {"confidence": req.confidence, "horizon_days": req.horizon_days,
+                "historical": rep["hist_var"], "parametric": rep["param_var"],
+                "monte_carlo": rep["mc_var"], "monte_carlo_ci95": [lo, hi],
+                "monte_carlo_dist": req.mc_dist},
+        "expected_shortfall": {"historical": rep["hist_es"], "parametric": rep["param_es"],
+                               "monte_carlo": rep["mc_es"]},
+        "risk_contributions": rc[["weight", "pct_of_risk"]].rename(
+            columns={"pct_of_risk": "share_of_risk"}),
+    })
+
+
+_METHODS = {"max_sharpe": "Max Sharpe", "min_variance": "Minimum variance", "target_vol": "Target volatility",
+            "risk_parity": "Risk parity", "hrp": "Hierarchical risk parity", "min_cvar": "Minimum CVaR",
+            "black_litterman": "Black-Litterman"}
+
+
+def optimize(req: OptimizeIn) -> dict:
+    pf = load_portfolio(req)
+    rets = pf.asset_prices.pct_change(fill_method=None).dropna()
+    sectors = {t: req.sectors.get(t, sector_of(t)) for t in pf.weights.index}
+    cons = opt.Constraints(min_weight=req.min_weight, max_weight=req.max_weight,
+                           sector_caps=req.sector_caps, sectors=sectors, max_turnover=req.max_turnover,
+                           prev_weights=pf.weights.to_dict() if req.max_turnover else {})
+    mu, cov = opt.estimate_inputs(rets, req.shrinkage, req.mu_method, req.cov_method)
+    m = req.method
+    if m == "black_litterman":
+        pi = opt.implied_returns(cov, pf.weights, req.risk_aversion, req.rf)
+        try:
+            mu = opt.black_litterman(cov, pi, [opt.View(v.asset.upper(), v.value, v.confidence,
+                                                        v.versus.upper() if v.versus else None)
+                                               for v in req.views])
+        except ValueError as e:
+            raise InputError(str(e)) from e
+    if m in ("max_sharpe", "black_litterman"):
+        w = opt.max_sharpe(mu, cov, cons, rf=req.rf)
+    elif m == "min_variance":
+        w = opt.min_variance(cov, cons)
+    elif m == "target_vol":
+        w = opt.max_return_for_vol(mu, cov, req.target_vol, cons)
+    elif m == "risk_parity":
+        w = opt.risk_parity(cov, cons=cons)
+    elif m == "hrp":
+        w = opt.hierarchical_risk_parity(rets, cov, cons=cons)
+    else:
+        w = opt.min_cvar(rets, req.cvar_alpha, cons)
+    cur = opt.portfolio_stats(pf.weights, mu, cov, req.rf)
+    new = opt.portfolio_stats(w, mu, cov, req.rf)
+    return clean({
+        "meta": _meta(pf), "method": _METHODS[m], "weights": w.round(6),
+        "expected_return": new["return"], "volatility": new["vol"], "sharpe": new["sharpe"],
+        "current": {"expected_return": cur["return"], "volatility": cur["vol"], "sharpe": cur["sharpe"]},
+        "turnover_from_current": opt.turnover(w, pf.weights),
+        "expected_returns_used": mu,
+    })
+
+
+def stress_test(req: StressIn) -> dict:
+    pf = load_portfolio(req)
+    pa = pf.prices_all
+    rets = pf.asset_prices.pct_change(fill_method=None).dropna()
+    eq_r = pa[pf.benchmark].pct_change(fill_method=None)
+    dy = pa[RATES_TICKER].diff()
+    betas = stress.factor_betas(rets, eq_r, dy)
+    hist = stress.run_all_historical(pa, pf.weights, pf.value, betas, pa[pf.benchmark], pa[RATES_TICKER])
+    out = {"meta": _meta(pf), "historical": hist, "factor_betas": betas}
+    if req.equity_shock is not None or req.rate_shock_pp is not None:
+        t = stress.custom_stress(pf.weights, betas, pf.value, req.equity_shock or 0.0, req.rate_shock_pp or 0.0)
+        out["custom"] = {"portfolio_return": t["pnl"].sum() / pf.value, "pnl": t["pnl"].sum(),
+                         "by_holding": t[["asset_return", "pnl"]]}
+    return clean(out)
+
+
+def _full_history(pf: Portfolio) -> tuple[pd.Series, pd.DataFrame]:
+    px = pf.prices_all[list(pf.weights.index)].dropna()
+    ar = px.pct_change(fill_method=None).dropna()
+    return (ar @ pf.weights.reindex(ar.columns)).rename("portfolio"), ar
+
+
+def vol_forecast(req: PortfolioIn) -> dict:
+    pf = load_portfolio(req)
+    pr, _ = _full_history(pf)
+    try:
+        nd = fc.next_day_forecast(pr)
+        g = fc.fit_garch(pr.to_numpy())
+    except ValueError as e:
+        raise InputError(str(e)) from e
+    return clean({"meta": _meta(pf), "as_of": pr.index[-1].date().isoformat(),
+                  "next_day_vol_annualised": np.sqrt(nd * 252),
+                  "garch": {k: g[k] for k in ("omega", "alpha", "beta", "persistence", "long_run_vol")}})
+
+
+def regimes(req: RegimesIn) -> dict:
+    pf = load_portfolio(req)
+    pr, ar = _full_history(pf)
+    try:
+        p = rg.fit_hmm(pr, req.n_states)
+    except ValueError as e:
+        raise InputError(str(e)) from e
+    filt, smooth = rg.state_probabilities(pr, p)
+    names = rg.state_names(req.n_states)
+    return clean({
+        "meta": _meta(pf), "as_of": pr.index[-1].date().isoformat(),
+        "current_probabilities": filt.iloc[-1],
+        "states": {n: {"annual_vol": p["vols"][i] * np.sqrt(252), "daily_mean": p["means"][i],
+                       "expected_duration_days": p["expected_duration"][i]} for i, n in enumerate(names)},
+        "transition_matrix": pd.DataFrame(p["A"], index=names, columns=names),
+        "summary_hindsight": rg.regime_summary(pr, ar, smooth),
+    })
+
+
+# ------------------------------------------------------------------ monitoring
+
+def check_limits(portfolio: PortfolioIn, limits: Limits) -> dict:
+    """Evaluate every configured limit. Each check reports value, limit and status."""
+    pf = load_portfolio(portfolio)
+    bench = pf.prices_all.loc[pf.asset_prices.index, pf.benchmark]
+    rep = risk.risk_report(pf.asset_prices, pf.weights, bench, pf.value, alpha=0.05,
+                           horizon_days=1, n_sims=2_000, mc_dist="normal")
+    checks = []
+
+    def add(name, value, limit, breached):
+        checks.append({"check": name, "value": value, "limit": limit,
+                       "status": "breach" if breached else "ok"})
+
+    if limits.max_volatility is not None:
+        add("volatility", rep["ann_vol"], limits.max_volatility, rep["ann_vol"] > limits.max_volatility)
+    if limits.max_var_95 is not None:
+        add("var_95_1d", rep["hist_var"], limits.max_var_95, rep["hist_var"] > limits.max_var_95)
+    if limits.max_drawdown is not None:
+        dd = -rep["drawdown"].max_drawdown
+        add("max_drawdown", dd, limits.max_drawdown, dd > limits.max_drawdown)
+    if limits.max_beta is not None:
+        add("beta", rep["beta"], limits.max_beta, rep["beta"] > limits.max_beta)
+    if limits.max_single_risk_share is not None:
+        top = float(rep["risk_contrib"]["pct_of_risk"].max())
+        add("largest_risk_share", top, limits.max_single_risk_share, top > limits.max_single_risk_share)
+    if limits.max_forecast_vol is not None or limits.alert_on_stressed_regime:
+        pr, _ = _full_history(pf)
+        if limits.max_forecast_vol is not None:
+            v = float(np.sqrt(fc.next_day_forecast(pr, models=["GARCH(1,1)"])["GARCH(1,1)"] * 252))
+            add("garch_forecast_vol", v, limits.max_forecast_vol, v > limits.max_forecast_vol)
+        if limits.alert_on_stressed_regime:
+            filt, _ = rg.state_probabilities(pr, rg.fit_hmm(pr, 2))
+            p_stress = float(filt.iloc[-1, -1])
+            add("p_stressed_regime", p_stress, 0.5, p_stress > 0.5)
+    return clean({"as_of": pf.asset_prices.index[-1].date().isoformat(), "source": pf.source,
+                  "breaches": sum(c["status"] == "breach" for c in checks), "checks": checks})

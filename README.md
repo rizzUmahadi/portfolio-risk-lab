@@ -18,7 +18,7 @@ Built with **yfinance, pandas, NumPy, SciPy, cvxpy, Plotly and Streamlit**. The 
 ## Quick start
 
 ```bash
-git clone <your-repo-url> portfolio-risk && cd portfolio-risk
+cd portfolio-risk
 python -m venv .venv && source .venv/bin/activate      # Windows: .venv\Scripts\activate
 pip install -r requirements.txt          # or requirements-lock.txt for the exact tested versions
 streamlit run app.py
@@ -29,8 +29,28 @@ The app opens at http://localhost:8501. Prices come from Yahoo Finance and are c
 Run the tests:
 
 ```bash
-pytest -q        # ~270 tests: closed-form checks, property tests, a golden-value regression test, app smoke tests
+pip install arch hmmlearn   # optional: reference libraries the tests compare against
+pytest -q        # ~350 tests: closed-form and reference checks, leakage tests, property tests,
+                 # a golden-value regression test, API tests, app smoke tests
 ruff check .     # lint (also runs in GitHub Actions on every push)
+```
+
+## API, Docker and monitoring
+
+```bash
+pip install -r requirements.txt -r requirements-api.txt
+uvicorn api.main:app --reload            # interactive docs at http://localhost:8000/docs
+
+curl -X POST localhost:8000/risk -H 'content-type: application/json' \
+     -d '{"holdings": {"SPY": 60, "TLT": 40}, "confidence": 0.99}'
+```
+
+Endpoints: `/risk`, `/optimize`, `/stress`, `/forecast/volatility`, `/regimes`, and for monitoring `/portfolios` (save a portfolio with risk limits), `/portfolios/{id}/check` and `/portfolios/{id}/history`. `python -m api.monitor` checks every saved portfolio and exits with code 1 if any limit is breached, so it can run from cron.
+
+Everything in one command:
+
+```bash
+docker compose up        # app on :8501, API on :8000, daily limit checks in the monitor container
 ```
 
 ## Project layout
@@ -38,6 +58,12 @@ ruff check .     # lint (also runs in GitHub Actions on every push)
 ```
 app.py                 Streamlit entry point: wires the views together
 ui.py                  styling, number formatting and chart helpers
+api/
+  main.py              FastAPI routes
+  engine.py            framework-free service layer shared by the routes and the monitor
+  schemas.py           request validation (pydantic)
+  store.py, monitor.py saved portfolios in SQLite; scheduled limit checks
+Dockerfile, docker-compose.yml
 views/
   sidebar.py           portfolio input and settings
   context.py           validation, data loading, shared results

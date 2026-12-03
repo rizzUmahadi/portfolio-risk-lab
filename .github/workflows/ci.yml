@@ -19,7 +19,7 @@ jobs:
             requirements: requirements-lock.txt
           # oldest supported Python with the newest compatible packages
           - python-version: "3.10"
-            requirements: requirements.txt
+            requirements: requirements.txt -r requirements-api.txt
     env:
       RISKKIT_OFFLINE: "1"   # tests use frozen fixtures and synthetic data, no network
     steps:
@@ -31,3 +31,15 @@ jobs:
       - run: pip install -r ${{ matrix.requirements }} ruff arch hmmlearn
       - run: ruff check .
       - run: pytest -q
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build -t portfolio-risk .
+      - name: API answers inside the container
+        run: |
+          docker run -d --name api -p 8000:8000 portfolio-risk uvicorn api.main:app --host 0.0.0.0 --port 8000
+          for i in $(seq 1 30); do curl -sf localhost:8000/health && break; sleep 2; done
+          curl -sf -X POST localhost:8000/risk -H 'content-type: application/json' \
+            -d '{"holdings": {"SPY": 60, "TLT": 40}, "source": "sample"}'
