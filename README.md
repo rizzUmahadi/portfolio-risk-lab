@@ -39,13 +39,22 @@ ruff check .     # lint (also runs in GitHub Actions on every push)
 
 ```bash
 pip install -r requirements.txt -r requirements-api.txt
+python -m api.admin create-key alice     # prints an API key once; only its hash is stored
 uvicorn api.main:app --reload            # interactive docs at http://localhost:8000/docs
 
-curl -X POST localhost:8000/risk -H 'content-type: application/json' \
+curl -X POST localhost:8000/risk -H 'content-type: application/json' -H "X-API-Key: $KEY" \
      -d '{"holdings": {"SPY": 60, "TLT": 40}, "confidence": 0.99}'
 ```
 
-Endpoints: `/risk`, `/optimize`, `/stress`, `/forecast/volatility`, `/regimes`, and for monitoring `/portfolios` (save a portfolio with risk limits), `/portfolios/{id}/check` and `/portfolios/{id}/history`. `python -m api.monitor` checks every saved portfolio and exits with code 1 if any limit is breached, so it can run from cron.
+Endpoints: `/risk`, `/optimize`, `/stress`, `/forecast/volatility`, `/regimes`; `/jobs` runs any of them in the background (poll `/jobs/{id}`); and for monitoring `/portfolios` (save a portfolio with risk limits), `/portfolios/{id}/check`, `/portfolios/{id}/history` and `/audit`.
+
+How the API stays trustworthy:
+
+- **Real data or an error.** In the default `production` mode the API uses real market data only. If the provider fails it answers 503; it never swaps in synthetic prices. Synthetic data needs `RISKKIT_MODE=demo`, and every demo result says so. Live data more than 4 business days old is flagged as stale.
+- **Unmeasurable is not safe.** A limit check whose value is missing, NaN or fails to compute is `unavailable`, never `ok`, and the overall status is the worst of breach, unavailable and ok.
+- **Every check is recorded,** including ones that failed to run. `python -m api.monitor` exits 0 if all is well, 1 on a breach and 2 if any check couldn't be completed.
+- **Authentication and ownership.** API keys (header `X-API-Key`), stored as SHA-256 hashes. A portfolio belongs to its key's owner; anyone else gets 404. Logins, changes and checks go to an audit log.
+- **Bounded load.** A per-key rate limit (429 with `Retry-After`), and one worker pool shared by all heavy calculations, with a queue cap (503 when full). These are in-process, which is right for one API process; several processes would need Redis for both.
 
 Everything in one command:
 

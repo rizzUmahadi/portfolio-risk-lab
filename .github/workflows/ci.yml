@@ -39,7 +39,11 @@ jobs:
       - run: docker build -t portfolio-risk .
       - name: API answers inside the container
         run: |
-          docker run -d --name api -p 8000:8000 portfolio-risk uvicorn api.main:app --host 0.0.0.0 --port 8000
+          docker volume create rk
+          KEY=$(docker run --rm -v rk:/data portfolio-risk python -m api.admin create-key ci)
+          docker run -d --name api -p 8000:8000 -v rk:/data -e RISKKIT_MODE=demo portfolio-risk \
+            uvicorn api.main:app --host 0.0.0.0 --port 8000
           for i in $(seq 1 30); do curl -sf localhost:8000/health && break; sleep 2; done
-          curl -sf -X POST localhost:8000/risk -H 'content-type: application/json' \
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST localhost:8000/risk)" = 401
+          curl -sf -X POST localhost:8000/risk -H 'content-type: application/json' -H "X-API-Key: $KEY" \
             -d '{"holdings": {"SPY": 60, "TLT": 40}, "source": "sample"}'

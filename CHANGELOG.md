@@ -1,5 +1,19 @@
 # Changelog
 
+## 1.5.0 (2026-12-12): reliability and security
+
+Fixes from a second external review, each with a test:
+
+- **An unmeasurable risk was reported as "ok".** `value > limit` is False when the value is NaN. Checks now have three states (ok, breach, unavailable); a metric that is missing, not finite or fails to compute is unavailable, with the reason, and the other checks still run. The overall status is the worst one. A check with no limits configured is unavailable, not ok.
+- **The API could silently use synthetic prices.** It now has a production mode (default: real data or a 503 error, never a fallback) and a demo mode (synthetic data allowed, every result labelled). Monitored portfolios must use live data in production. Live data more than 4 business days old is flagged as stale.
+- **No authentication.** API keys, stored as SHA-256 hashes, with `python -m api.admin create-key / revoke`. Saved portfolios belong to their owner; other owners get 404. An audit log records denied requests, changes and checks.
+- **No load control.** Per-key rate limiting (429 + Retry-After) and one bounded worker pool for all heavy calculations, with a queue cap (503). New `/jobs` endpoints run any calculation in the background.
+- **Failed monitoring checks were not recorded.** Every attempt is now stored, including errors. The monitor exits 0 / 1 (breach) / 2 (incomplete).
+- **Infinite weights were accepted.** NaN and infinity are rejected everywhere in the API. Found while testing this: FastAPI's default 422 response echoed the infinite value back and crashed with a 500; errors are now reported without the echo.
+- **Forecasts ignored the lookback silently.** They still default to all shared history (GARCH and HMMs need years), but `history_years` now sets the window and every response reports the window used.
+- **The monitor container inherited the web health check** and would show as unhealthy. Each service now has its own check; the monitor's is a heartbeat file written after every run.
+- Databases from 1.4 are migrated in place.
+
 ## 1.4.0 (2026-12-03): API, Docker and monitoring
 
 - **FastAPI service** (`api/`): `/risk`, `/optimize` (all seven methods), `/stress`, `/forecast/volatility`, `/regimes`. Inputs are validated with pydantic; bad inputs return 422 with a plain message. Interactive docs at `/docs`. The API calls the same `riskkit` functions as the app, and a test checks that its numbers match the library exactly.

@@ -2,20 +2,32 @@
 
 from __future__ import annotations
 
+import math
 from typing import Literal
 
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 
-class PortfolioIn(BaseModel):
+class Strict(BaseModel):
+    # NaN and +/-inf are never valid inputs: comparisons with them silently
+    # return False, which is how an unmeasurable value ends up looking "safe".
+    model_config = ConfigDict(allow_inf_nan=False)
+
+
+class PortfolioIn(Strict):
     holdings: dict[str, float] = Field(
         ..., description="Ticker to weight. Weights are rescaled to sum to 1.",
         examples=[{"SPY": 60, "TLT": 40}])
     portfolio_value: float = Field(100_000, gt=0)
     benchmark: str = "SPY"
     lookback_years: int = Field(5, ge=1, le=20)
-    source: Literal["auto", "live", "sample"] = Field(
-        "auto", description="auto tries Yahoo Finance and falls back to synthetic sample data.")
+    source: Literal["live", "sample"] = Field(
+        "live", description="live: real market data, and an error if it can't be loaded. "
+                            "sample: synthetic prices, accepted only when the server runs in demo mode.")
+    history_years: int | None = Field(
+        None, ge=3, le=25,
+        description="Forecasts and regimes only: years of history to fit on. Default: all shared "
+                    "history (they need several years, so the shorter risk lookback is not used).")
 
     @field_validator("holdings")
     @classmethod
@@ -25,6 +37,8 @@ class PortfolioIn(BaseModel):
             t = t.strip().upper()
             if not t:
                 raise ValueError("Empty ticker.")
+            if not math.isfinite(w):
+                raise ValueError(f"Weight for {t} must be a finite number.")
             if w < 0:
                 raise ValueError(f"Negative weight for {t}: this API models long-only portfolios.")
             if w > 0:
@@ -33,6 +47,8 @@ class PortfolioIn(BaseModel):
             raise ValueError("At least one holding needs a positive weight.")
         if len(clean) > 50:
             raise ValueError("At most 50 holdings.")
+        if not math.isfinite(sum(clean.values())):
+            raise ValueError("Weights are too large to add up.")
         return clean
 
     @field_validator("benchmark")
@@ -48,7 +64,7 @@ class RiskIn(PortfolioIn):
     mc_dist: Literal["t", "normal", "bootstrap"] = "t"
 
 
-class ViewIn(BaseModel):
+class ViewIn(Strict):
     asset: str
     value: float = Field(..., description="Annual return, e.g. 0.08. For a relative view, the outperformance.")
     confidence: float = Field(0.5, gt=0, le=1)
@@ -90,7 +106,7 @@ class RegimesIn(PortfolioIn):
     n_states: Literal[2, 3] = 2
 
 
-class Limits(BaseModel):
+class Limits(Strict):
     """Risk limits for monitoring. Any limit left out is not checked."""
     max_volatility: float | None = Field(None, gt=0, description="Annualised, e.g. 0.15")
     max_var_95: float | None = Field(None, gt=0, description="1-day historical VaR as a fraction")
@@ -102,7 +118,7 @@ class Limits(BaseModel):
     alert_on_stressed_regime: bool = False
 
 
-class SavedPortfolioIn(BaseModel):
+class SavedPortfolioIn(Strict):
     name: str = Field(..., min_length=1, max_length=100)
     portfolio: PortfolioIn
     limits: Limits = Field(default_factory=Limits)

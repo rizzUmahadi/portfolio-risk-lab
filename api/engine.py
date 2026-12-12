@@ -20,6 +20,7 @@ from riskkit import regimes as rg
 from riskkit import risk, stress
 from riskkit.data import RATES_TICKER, clean_prices, get_prices, sector_of
 
+from . import settings
 from .schemas import Limits, OptimizeIn, PortfolioIn, RegimesIn, RiskIn, StressIn
 
 HISTORY_START = "2006-01-01"
@@ -31,6 +32,10 @@ class InputError(ValueError):
     """The request is valid JSON but can't be computed (unknown ticker, too little data...)."""
 
 
+class DataUnavailable(RuntimeError):
+    """Real market data could not be loaded, or is too old to trust."""
+
+
 # ------------------------------------------------------------------ data
 
 @lru_cache(maxsize=32)
@@ -40,8 +45,25 @@ def _load(tickers: tuple[str, ...], source: str, bucket: int) -> tuple[pd.DataFr
 
 
 def load_prices(tickers: list[str], source: str) -> tuple[pd.DataFrame, str]:
-    # `bucket` changes every CACHE_SECONDS, which expires the cache
-    return _load(tuple(sorted(set(tickers))), source, int(time.time() // CACHE_SECONDS))
+    """source is "live" or "sample". Live never falls back to synthetic data."""
+    if source == "sample" and not settings.is_demo():
+        raise InputError("Synthetic sample data is only available when the server runs in demo mode "
+                         "(RISKKIT_MODE=demo). Use source='live'.")
+    try:
+        # `bucket` changes every CACHE_SECONDS, which expires the cache
+        prices, used = _load(tuple(sorted(set(tickers))), source, int(time.time() // CACHE_SECONDS))
+    except InputError:
+        raise
+    except Exception as e:      # network errors, provider changes, empty downloads...
+        raise DataUnavailable(f"Market data could not be loaded: {e}") from e
+    if used != source:          # defensive: get_prices must never switch source here
+        raise DataUnavailable("Market data provider returned a different source than requested.")
+    return prices, used
+
+
+def data_age_business_days(last: pd.Timestamp, today: pd.Timestamp | None = None) -> int:
+    today = (today or pd.Timestamp.today()).normalize()
+    return max(0, len(pd.bdate_range(last.normalize(), today)) - 1)
 
 
 @dataclass
@@ -52,6 +74,8 @@ class Portfolio:
     benchmark: str
     value: float
     source: str
+    data_age_days: int
+    history_years: int | None = None
 
 
 def load_portfolio(p: PortfolioIn) -> Portfolio:
@@ -66,13 +90,23 @@ def load_portfolio(p: PortfolioIn) -> Portfolio:
     asset_prices = prices_all.loc[prices_all.index >= start, tickers].dropna()
     if len(asset_prices) < MIN_DAYS:
         raise InputError("Not enough overlapping price history for these holdings.")
-    return Portfolio(w, prices_all, asset_prices, p.benchmark, p.portfolio_value, used)
+    age = data_age_business_days(asset_prices.index[-1])
+    return Portfolio(w, prices_all, asset_prices, p.benchmark, p.portfolio_value, used, age,
+                     p.history_years)
 
 
-def _meta(pf: Portfolio) -> dict:
-    return {"source": pf.source, "start": pf.asset_prices.index[0].date().isoformat(),
-            "end": pf.asset_prices.index[-1].date().isoformat(), "days": len(pf.asset_prices),
-            "weights": pf.weights.to_dict()}
+def _meta(pf: Portfolio, history: pd.Series | None = None) -> dict:
+    out = {"mode": settings.mode(), "source": pf.source,
+           "demo": pf.source == "sample",
+           "start": pf.asset_prices.index[0].date().isoformat(),
+           "end": pf.asset_prices.index[-1].date().isoformat(), "days": len(pf.asset_prices),
+           "data_age_business_days": pf.data_age_days,
+           "stale": pf.source == "live" and pf.data_age_days > settings.max_data_age_days(),
+           "weights": pf.weights.to_dict()}
+    if history is not None:     # forecasts and regimes use their own, longer window
+        out["model_history"] = {"start": history.index[0].date().isoformat(),
+                                "end": history.index[-1].date().isoformat(), "days": len(history)}
+    return out
 
 
 def clean(obj):
@@ -183,7 +217,10 @@ def stress_test(req: StressIn) -> dict:
 
 
 def _full_history(pf: Portfolio) -> tuple[pd.Series, pd.DataFrame]:
+    """Model history: all shared history, or the last `history_years` if requested."""
     px = pf.prices_all[list(pf.weights.index)].dropna()
+    if pf.history_years is not None:
+        px = px.loc[px.index >= px.index[-1] - pd.DateOffset(years=pf.history_years)]
     ar = px.pct_change(fill_method=None).dropna()
     return (ar @ pf.weights.reindex(ar.columns)).rename("portfolio"), ar
 
@@ -196,7 +233,7 @@ def vol_forecast(req: PortfolioIn) -> dict:
         g = fc.fit_garch(pr.to_numpy())
     except ValueError as e:
         raise InputError(str(e)) from e
-    return clean({"meta": _meta(pf), "as_of": pr.index[-1].date().isoformat(),
+    return clean({"meta": _meta(pf, pr), "as_of": pr.index[-1].date().isoformat(),
                   "next_day_vol_annualised": np.sqrt(nd * 252),
                   "garch": {k: g[k] for k in ("omega", "alpha", "beta", "persistence", "long_run_vol")}})
 
@@ -211,7 +248,7 @@ def regimes(req: RegimesIn) -> dict:
     filt, smooth = rg.state_probabilities(pr, p)
     names = rg.state_names(req.n_states)
     return clean({
-        "meta": _meta(pf), "as_of": pr.index[-1].date().isoformat(),
+        "meta": _meta(pf, pr), "as_of": pr.index[-1].date().isoformat(),
         "current_probabilities": filt.iloc[-1],
         "states": {n: {"annual_vol": p["vols"][i] * np.sqrt(252), "daily_mean": p["means"][i],
                        "expected_duration_days": p["expected_duration"][i]} for i, n in enumerate(names)},
@@ -222,38 +259,91 @@ def regimes(req: RegimesIn) -> dict:
 
 # ------------------------------------------------------------------ monitoring
 
-def check_limits(portfolio: PortfolioIn, limits: Limits) -> dict:
-    """Evaluate every configured limit. Each check reports value, limit and status."""
-    pf = load_portfolio(portfolio)
-    bench = pf.prices_all.loc[pf.asset_prices.index, pf.benchmark]
-    rep = risk.risk_report(pf.asset_prices, pf.weights, bench, pf.value, alpha=0.05,
-                           horizon_days=1, n_sims=2_000, mc_dist="normal")
-    checks = []
+STATUSES = ("ok", "breach", "unavailable")
 
-    def add(name, value, limit, breached):
-        checks.append({"check": name, "value": value, "limit": limit,
-                       "status": "breach" if breached else "ok"})
+
+def _status(value, limit) -> str:
+    """An unmeasurable value is never "ok": the inability to measure risk is not
+    evidence of the absence of risk."""
+    if value is None or not isinstance(value, (int, float)) or not math.isfinite(value):
+        return "unavailable"
+    return "breach" if value > limit else "ok"
+
+
+def overall_status(checks: list[dict]) -> str:
+    """Worst status wins: breach > unavailable > ok. No checks at all is unavailable."""
+    if not checks:
+        return "unavailable"
+    states = {c["status"] for c in checks}
+    return "breach" if "breach" in states else ("unavailable" if "unavailable" in states else "ok")
+
+
+def check_limits(portfolio: PortfolioIn, limits: Limits) -> dict:
+    """Evaluate every configured limit. Each check reports value, limit and a status
+    of ok, breach or unavailable. A metric that fails to compute, or comes out NaN or
+    infinite, is "unavailable" with the reason, and makes the whole result unavailable
+    unless something is already in breach. Stale live data is also unavailable."""
+    pf = load_portfolio(portfolio)
+    checks: list[dict] = []
+
+    def add(name, compute, limit):
+        try:
+            value = compute()
+            value = None if value is None else float(value)
+            status, reason = _status(value, limit), None
+            if status == "unavailable":
+                reason = "value could not be measured (missing or not finite)"
+        except Exception as e:      # one failing metric must not hide the others
+            value, status, reason = None, "unavailable", f"{type(e).__name__}: {e}"
+        row = {"check": name, "value": value if value is None or math.isfinite(value) else None,
+               "limit": limit, "status": status}
+        if reason:
+            row["reason"] = reason
+        checks.append(row)
+
+    max_age = settings.max_data_age_days()
+    if pf.source == "live":
+        add("data_age_business_days", lambda: pf.data_age_days, max_age)
+
+    rep_cache: dict = {}
+
+    def rep():
+        if "r" not in rep_cache:
+            bench = pf.prices_all.loc[pf.asset_prices.index, pf.benchmark]
+            rep_cache["r"] = risk.risk_report(pf.asset_prices, pf.weights, bench, pf.value, alpha=0.05,
+                                              horizon_days=1, n_sims=2_000, mc_dist="normal")
+        return rep_cache["r"]
 
     if limits.max_volatility is not None:
-        add("volatility", rep["ann_vol"], limits.max_volatility, rep["ann_vol"] > limits.max_volatility)
+        add("volatility", lambda: rep()["ann_vol"], limits.max_volatility)
     if limits.max_var_95 is not None:
-        add("var_95_1d", rep["hist_var"], limits.max_var_95, rep["hist_var"] > limits.max_var_95)
+        add("var_95_1d", lambda: rep()["hist_var"], limits.max_var_95)
     if limits.max_drawdown is not None:
-        dd = -rep["drawdown"].max_drawdown
-        add("max_drawdown", dd, limits.max_drawdown, dd > limits.max_drawdown)
+        add("max_drawdown", lambda: -rep()["drawdown"].max_drawdown, limits.max_drawdown)
     if limits.max_beta is not None:
-        add("beta", rep["beta"], limits.max_beta, rep["beta"] > limits.max_beta)
+        add("beta", lambda: rep()["beta"], limits.max_beta)
     if limits.max_single_risk_share is not None:
-        top = float(rep["risk_contrib"]["pct_of_risk"].max())
-        add("largest_risk_share", top, limits.max_single_risk_share, top > limits.max_single_risk_share)
+        add("largest_risk_share", lambda: rep()["risk_contrib"]["pct_of_risk"].max(),
+            limits.max_single_risk_share)
     if limits.max_forecast_vol is not None or limits.alert_on_stressed_regime:
         pr, _ = _full_history(pf)
         if limits.max_forecast_vol is not None:
-            v = float(np.sqrt(fc.next_day_forecast(pr, models=["GARCH(1,1)"])["GARCH(1,1)"] * 252))
-            add("garch_forecast_vol", v, limits.max_forecast_vol, v > limits.max_forecast_vol)
+            add("garch_forecast_vol",
+                lambda: np.sqrt(fc.next_day_forecast(pr, models=["GARCH(1,1)"])["GARCH(1,1)"] * 252),
+                limits.max_forecast_vol)
         if limits.alert_on_stressed_regime:
-            filt, _ = rg.state_probabilities(pr, rg.fit_hmm(pr, 2))
-            p_stress = float(filt.iloc[-1, -1])
-            add("p_stressed_regime", p_stress, 0.5, p_stress > 0.5)
-    return clean({"as_of": pf.asset_prices.index[-1].date().isoformat(), "source": pf.source,
-                  "breaches": sum(c["status"] == "breach" for c in checks), "checks": checks})
+            add("p_stressed_regime",
+                lambda: rg.state_probabilities(pr, rg.fit_hmm(pr, 2))[0].iloc[-1, -1], 0.5)
+
+    status = overall_status(checks)
+    return clean({"as_of": pf.asset_prices.index[-1].date().isoformat(), "mode": settings.mode(),
+                  "source": pf.source, "demo": pf.source == "sample", "status": status,
+                  "breaches": sum(c["status"] == "breach" for c in checks),
+                  "unavailable": sum(c["status"] == "unavailable" for c in checks),
+                  "checks": checks})
+
+
+def failed_check(error: Exception) -> dict:
+    """The record stored when a check could not run at all (data outage, bad ticker...)."""
+    return {"as_of": None, "mode": settings.mode(), "status": "error", "breaches": 0,
+            "unavailable": 0, "checks": [], "error": f"{type(error).__name__}: {error}"}

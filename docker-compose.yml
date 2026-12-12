@@ -1,19 +1,42 @@
 # docker compose up  ->  app on http://localhost:8501, API docs on http://localhost:8000/docs
+#
+# Create an API key once:  docker compose run --rm api python -m api.admin create-key <your-name>
+x-common: &common
+  build: .
+  volumes: [riskkit-data:/data]
+  environment:
+    RISKKIT_MODE: production          # real market data only; set "demo" to allow synthetic data
+
 services:
   app:
-    build: .
+    <<: *common
     ports: ["8501:8501"]
-    volumes: [riskkit-data:/data]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8501/_stcore/health', timeout=4)"]
+      interval: 30s
+      start_period: 30s
+
   api:
-    build: .
+    <<: *common
     command: ["uvicorn", "api.main:app", "--host", "0.0.0.0", "--port", "8000"]
     ports: ["8000:8000"]
-    volumes: [riskkit-data:/data]
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/health', timeout=4)"]
+      interval: 30s
+      start_period: 20s
+
   monitor:
-    # runs every limit check once a day; logs show breaches
-    build: .
+    <<: *common
+    # checks every saved portfolio once a day; logs show breaches and failures
     command: ["sh", "-c", "while true; do python -m api.monitor; sleep 86400; done"]
-    volumes: [riskkit-data:/data]
+    environment:
+      RISKKIT_MODE: production
+      RISKKIT_HEARTBEAT: /data/monitor.heartbeat
+    healthcheck:
+      # healthy if a run finished within the last 26 hours
+      test: ["CMD", "python", "-c", "import os,time,sys; sys.exit(0 if time.time() - os.path.getmtime('/data/monitor.heartbeat') < 93600 else 1)"]
+      interval: 5m
+      start_period: 10m
     depends_on: [api]
 
 volumes:

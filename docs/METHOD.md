@@ -101,6 +101,18 @@ A Gaussian **hidden Markov model** (Hamilton 1989) with 2 or 3 states. Each stat
 - **Missing history.** If a holding didn't exist yet (e.g. an ETF launched in 2012), its move is estimated from its factor betas (below) and flagged as *proxied*.
 - **Custom scenarios.** A two-factor model fitted by OLS on daily data: `rᵢ = a + β_eq · r_market + β_rate · Δyield₁₀ᵧ`. The scenario "stocks −20%, rates +2pp" maps to `β_eq × (−0.20) + β_rate × 2`. Any holding's move can be overridden by hand.
 
+### Limit monitoring (API)
+
+Each configured limit gets one of three statuses:
+
+| Status | Meaning |
+|---|---|
+| ok | The value was measured and is within the limit. |
+| breach | The value was measured and is above the limit. |
+| unavailable | The value is missing, NaN or infinite, or failed to compute (the reason is stored). |
+
+The portfolio's status is the worst of its checks: breach, then unavailable, then ok. A comparison with NaN is always False, so a naive `value > limit` would report a missing measurement as safe. The inability to measure risk is not evidence that there is none. In production mode the age of the data is itself a check: live prices more than 4 business days old count as a breach of the freshness limit. Every attempt is stored, including ones that could not run at all.
+
 ## Caveats worth saying out loud in an interview
 
 1. **The past is a sample of one.** Every metric here is estimated from history. Volatility and correlations change by regime: correlations tend to jump toward 1 in a crisis, exactly when diversification is needed.
