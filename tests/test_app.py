@@ -78,3 +78,10 @@ def test_forecast_tab_out_of_sample_comparison():
     assert any(m.label == "Most likely regime today" for m in at.metric)
     next(r for r in at.radio if r.label == "Number of regimes").set_value(3).run()
     assert not at.exception, [e.value for e in at.exception]
+
+
+def test_research_tab_renders_results():
+    at = st_testing.AppTest.from_file(APP, default_timeout=180)
+    at.run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert any("Does dynamic risk forecasting" in s.value for s in at.subheader)

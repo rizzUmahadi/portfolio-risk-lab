@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.6.0 (2026-12-12): research study
+
+- New `research/` package: a pre-registered, walk-forward study of whether volatility targeting (EWMA, GARCH, gradient boosting) and an HMM regime overlay reduce drawdowns and tail risk after costs, compared with five static allocations.
+- Each overlay is also compared with an exposure-matched control, so a result can't come from simply holding more cash. Tests use a paired stationary block bootstrap with Holm correction.
+- `python -m research.run` writes the tables, equity curves and a generated `REPORT.md`; a new **Research** tab displays them. The plan and every fixed setting are in `docs/RESEARCH.md`, written before any real-data run.
+- Real-data results are pending: this environment can't reach market data, so they will be produced on a machine that can. The committed results are from synthetic data and are labelled as such everywhere.
+- HMM: expected duration of a state that never exits is now reported as infinite without a warning.
+
 ## 1.5.0 (2026-12-12): reliability and security
 
 Fixes from a second external review, each with a test:

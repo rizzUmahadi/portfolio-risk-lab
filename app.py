@@ -14,7 +14,7 @@ import pandas as pd
 import streamlit as st
 
 from ui import inject_css, usd
-from views import forecast_tab, optimizer_tab, risk_tab, sidebar, stress_tab
+from views import forecast_tab, optimizer_tab, research_tab, risk_tab, sidebar, stress_tab
 from views.context import build
 from views.export import build_report
 
@@ -54,10 +54,10 @@ if len(ctx.asset_prices) < 0.9 * requested_days:
         "Every statistic uses the same days so they stay consistent. Remove that holding or shorten "
         "the history window to compare like with like.", icon="⚠️")
 
-tab_risk, tab_opt, tab_stress, tab_fc, tab_about = st.tabs([
+tab_risk, tab_opt, tab_stress, tab_fc, tab_res, tab_about = st.tabs([
     ":material/monitoring: Risk dashboard", ":material/tune: Optimizer & rebalancer",
     ":material/thunderstorm: Stress tests", ":material/insights: Forecasts & regimes",
-    ":material/menu_book: Methodology"])
+    ":material/science: Research", ":material/menu_book: Methodology"])
 with tab_risk:
     risk_out = risk_tab.render(ctx)
 with tab_opt:
@@ -66,6 +66,8 @@ with tab_stress:
     stress_out = stress_tab.render(ctx)
 with tab_fc:
     fc_out = forecast_tab.render(ctx)
+with tab_res:
+    research_tab.render()
 with tab_about:
     st.markdown((Path(__file__).parent / "docs" / "METHOD.md").read_text(encoding="utf-8"))
 

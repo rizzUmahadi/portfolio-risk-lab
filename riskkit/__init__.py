@@ -1,3 +1,3 @@
 """riskkit: portfolio risk analytics, optimization, and stress testing."""
 
-__version__ = "1.5.0"
+__version__ = "1.6.0"

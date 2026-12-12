@@ -62,6 +62,25 @@ Everything in one command:
 docker compose up        # app on :8501, API on :8000, daily limit checks in the monitor container
 ```
 
+## Research: does any of this help?
+
+`research/` is a pre-registered, out-of-sample study of the question the rest of the
+project raises: **do volatility forecasts and regime models reduce drawdowns and tail
+risk after costs?** It compares five static allocations with four overlays (EWMA,
+GARCH and gradient-boosting volatility targeting, and an HMM regime overlay). Each
+overlay is tested against the base portfolio *and* against an exposure-matched control,
+because holding more cash makes any strategy look safer. Paired block-bootstrap tests
+with a Holm correction decide what counts as a real difference.
+
+The plan, the hypotheses and every fixed setting are in [docs/RESEARCH.md](docs/RESEARCH.md).
+
+```bash
+python -m research.run --source live     # real data, about 5 minutes; results in research/results/live/
+```
+
+The app's **Research** tab shows the results. Until the live run is committed, it shows
+a synthetic-data run, which checks the pipeline and says nothing about markets.
+
 ## Project layout
 
 ```
@@ -97,6 +116,7 @@ riskkit/               the maths: no Streamlit imports, fully unit tested
   insights.py          rule-based plain-English takeaways
   report.py            Excel export
 .github/workflows/     CI: lint + tests on Python 3.10, 3.11, 3.13 (pinned and latest deps)
+research/              pre-registered allocation study (study.py, run.py, results/)
 tests/                 pytest suite; fixtures/ holds a frozen price file and golden values
 requirements-lock.txt  exact versions the test suite was verified with
 docs/METHOD.md         formulas and caveats (also shown in the app's Methodology tab)

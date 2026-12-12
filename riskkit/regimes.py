@@ -130,8 +130,15 @@ def fit_hmm(returns: pd.Series | np.ndarray, n_states: int = 2, n_init: int = 5,
         "means": means[order] / _SCALE,
         "vols": np.sqrt(variances[order]) / _SCALE,
         "loglik": ll + n * np.log(_SCALE),     # in decimal-return units
-        "expected_duration": 1 / (1 - np.diag(A)),
+        "expected_duration": _durations(A),
     }
+
+
+def _durations(A: np.ndarray) -> np.ndarray:
+    """Expected stay in each state, 1 / (1 - p_stay); infinite if the state never exits."""
+    stay = np.diag(A)
+    with np.errstate(divide="ignore"):
+        return np.where(stay < 1, 1 / (1 - stay), np.inf)
 
 
 def state_probabilities(returns: pd.Series, params: dict) -> tuple[pd.DataFrame, pd.DataFrame]:
