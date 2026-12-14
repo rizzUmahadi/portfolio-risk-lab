@@ -66,7 +66,104 @@ The results go to `research/results/<source>/`. `REPORT.md` there is generated b
 the script, and the app's **Research** tab shows the same numbers. Results on
 synthetic data are labelled as such and prove nothing about markets.
 
-## Results
+## Results (real data, run 2026-12-13)
 
-Filled in from `research/results/live/REPORT.md` after the real-data run, with the
-interpretation written against the hypotheses above.
+Test period 2007-12-04 to 2026-12-11 (4,786 trading days), live Yahoo Finance prices,
+every setting exactly as fixed above. The full generated tables are in
+`research/results/live/REPORT.md`. Nothing was re-run or tuned after the first run.
+
+### Short answer
+
+**No.** Over 19 years, out of sample and after costs, none of the four overlays did
+measurably better than simply holding a little more cash. Each overlay lowered daily
+tail risk compared with the fully invested base portfolio, but against its
+exposure-matched control the gain shrank to about 0.04 percentage points of 1-day ES
+and was not significant for any overlay. The diversified static allocations
+themselves did the heavy lifting: they cut the worst drawdown by more than half
+compared with the S&P 500, at the cost of much lower returns.
+
+### Main numbers (after costs)
+
+| Strategy | CAGR | Vol | Sharpe | Max DD | ES 95% (1-day) |
+|---|---|---|---|---|---|
+| Risk parity (base) | 5.0% | 7.8% | 0.48 | -23.6% | 1.15% |
+| Minimum CVaR | 4.8% | 6.8% | 0.52 | -23.1% | 1.00% |
+| Vol target (GARCH) | 4.8% | 7.2% | 0.49 | -22.4% | 1.06% |
+| Vol target (gradient boosting) | 5.0% | 7.0% | 0.52 | -19.1% | 1.04% |
+| HMM regime | 4.6% | 6.7% | 0.49 | -22.7% | 0.99% |
+| Equal weight (buy & hold) | 5.8% | 10.6% | 0.45 | -29.3% | 1.59% |
+
+### Hypotheses
+
+- **H1 (GARCH vol targeting beats the base portfolio): partly supported.** 1-day ES fell
+  from 1.15% to 1.06% (difference -0.08 pp, 95% CI -0.14 to -0.04, p = 0.001). The
+  maximum drawdown was 1.2 points shallower, but the interval (-0.4 to +5.0 points,
+  p = 0.49) includes zero, so the drawdown claim is not supported.
+- **H2 (the gain survives an exposure-matched control): not supported.** Against
+  controls holding the same average cash, no overlay showed a significant difference
+  in Sharpe, max drawdown or ES. The closest was GARCH on ES (-0.04 pp, CI -0.09 to
+  -0.00, p = 0.055). Holm-adjusted Sharpe p-values are 1.000 for all four overlays.
+  The ES improvements under H1 therefore come mostly from holding 4% to 10% cash on
+  average, not from timing.
+- **H3 (gradient boosting > GARCH > EWMA): half supported.** Supplementary forecast
+  tests (below) show GARCH beats EWMA on forecast accuracy, but gradient boosting does
+  not beat GARCH: it was worse than EWMA on the base portfolio. As a strategy, the
+  gradient-boosting overlay had the best Sharpe (0.52) and the shallowest drawdown
+  (-19.1%), but neither difference was significant (Sharpe p = 0.38, drawdown p = 0.25
+  against its control).
+- **H4 (the HMM overlay cuts crisis losses): suggestive only.** Compared with risk
+  parity, the HMM overlay lost less in the 2008 crisis (-6.5% vs -9.0%) and the Covid
+  crash (-8.4% vs -13.1%), about the same in 2011 (-0.8%) and 2022 (-22.0% vs -22.4%).
+  That is four episodes with no formal test, and minimum variance did about as well in
+  2008 (-6.6%) with no timing at all. Over the whole period the HMM overlay's drawdown
+  (-22.7%) was slightly worse than its 90%-invested control (-21.4%).
+
+### Costs
+
+The overlays trade 3 to 5 times as much as risk parity (5% to 10% turnover per
+rebalance vs 1.8%). At 10 bps that costs 0.13 to 0.25 percentage points of CAGR a year,
+against 0.05 for risk parity. Real crisis-time costs would be higher, so these results
+are, if anything, slightly flattering to the overlays.
+
+### Supplementary checks (not pre-registered)
+
+Run afterwards with `python -m research.supplementary`, using the same data and test
+period and only the library's default settings. Results are in
+`research/results/live/supplementary/`. They add context but were not part of the plan.
+
+**Against the S&P 500 (SPY buy & hold, same days).** SPY returned 10.6% a year
+(+576% in total) with a Sharpe of 0.54, a maximum drawdown of -53.9% and 1-day ES of
+3.03%. Every study strategy earned less (4.5% to 5.8% a year) and had a lower Sharpe
+(0.42 to 0.52), but its worst drawdown was 19% to 33% and its beta to SPY was 0.14 to
+0.49. These are low-risk multi-asset portfolios, so they are not expected to beat an
+all-equity index on return; the comparison shows the price of their safety.
+
+**VaR backtest (95%, 250-day window, 4,536 days).**
+
+| Model | Risk parity breaches (expected 227) | Verdict | SPY breaches (expected 227) | Verdict |
+|---|---|---|---|---|
+| Historical | 254 (5.6%) | Breaches cluster | 223 (4.9%) | Breaches cluster |
+| Normal | 240 (5.3%) | Breaches cluster | 236 (5.2%) | Breaches cluster |
+| Student-t | 275 (6.1%) | Underestimates risk | 263 (5.8%) | Underestimates risk |
+| EWMA | 219 (4.8%) | Breaches cluster (p = 0.028) | 260 (5.7%) | Underestimates risk |
+
+The historical and normal models get the average breach rate about right, but their
+breaches bunch together in volatile periods (independence p < 0.001), which is exactly
+when VaR matters. EWMA VaR on the risk-parity portfolio came closest to passing:
+right breach count (Kupiec p = 0.60) and only mild clustering. At 95% the Student-t
+model underestimates risk, as METHOD.md predicts.
+
+**Volatility forecast accuracy (QLIKE, Diebold-Mariano vs EWMA, 750-day burn-in).**
+GARCH(1,1) ranked first on both series and was significantly better than EWMA
+(risk parity p = 0.018; SPY p < 0.001). Gradient boosting was significantly *worse*
+than EWMA on the risk-parity portfolio (p = 0.004) and not significantly different
+on SPY (p = 0.35). Simple rolling and long-run averages were worst on both.
+
+### What this means
+
+Diversified, risk-based allocation is where the risk reduction came from. Adding a
+volatility or regime overlay on top lowered tail risk only by holding more cash, which
+an investor can do directly and more cheaply. GARCH is the better volatility forecaster
+here, but better forecasts did not turn into a better strategy after costs. With one
+19-year history and only a few crises, the confidence intervals on drawdown are wide,
+so a small benefit can't be ruled out; it just can't be shown.

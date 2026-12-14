@@ -1,5 +1,6 @@
 # Portfolio Risk Lab
 
+[![CI](https://github.com/rizzUmahadi/portfolio-risk-lab/actions/workflows/ci.yml/badge.svg)](https://github.com/rizzUmahadi/portfolio-risk-lab/actions/workflows/ci.yml)
 ![Python](https://img.shields.io/badge/python-3.10%2B-blue)
 ![License: MIT](https://img.shields.io/badge/license-MIT-green)
 
@@ -78,8 +79,14 @@ The plan, the hypotheses and every fixed setting are in [docs/RESEARCH.md](docs/
 python -m research.run --source live     # real data, about 5 minutes; results in research/results/live/
 ```
 
-The app's **Research** tab shows the results. Until the live run is committed, it shows
-a synthetic-data run, which checks the pipeline and says nothing about markets.
+The app's **Research** tab shows the results.
+
+**Result (real data, 2007-2026, after costs):** no overlay beat an exposure-matched
+control on Sharpe, drawdown or tail risk; their lower tail risk came from holding more
+cash, not from timing. GARCH was the most accurate volatility forecaster, but that did not
+turn into a better strategy. Diversified risk-based allocation cut the worst drawdown
+from -54% (S&P 500) to about -23%, at roughly half the return. Details in
+[docs/RESEARCH.md](docs/RESEARCH.md#results-real-data-run-2026-12-13).
 
 ## Project layout
 
@@ -116,7 +123,7 @@ riskkit/               the maths: no Streamlit imports, fully unit tested
   insights.py          rule-based plain-English takeaways
   report.py            Excel export
 .github/workflows/     CI: lint + tests on Python 3.10, 3.11, 3.13 (pinned and latest deps)
-research/              pre-registered allocation study (study.py, run.py, results/)
+research/              pre-registered allocation study (study.py, run.py, supplementary.py, results/)
 tests/                 pytest suite; fixtures/ holds a frozen price file and golden values
 requirements-lock.txt  exact versions the test suite was verified with
 docs/METHOD.md         formulas and caveats (also shown in the app's Methodology tab)
@@ -157,8 +164,10 @@ See **[docs/METHOD.md](docs/METHOD.md)** for every formula. The design choices m
 | Optimizer | Stress tests |
 |---|---|
 | ![Optimizer](docs/img/optimizer.png) | ![Stress tests](docs/img/stress-tests.png) |
+| ![VaR backtest](docs/img/var-backtest.png) | ![Factor risk](docs/img/factor-risk.png) |
+| ![Black-Litterman views](docs/img/black-litterman.png) | ![Volatility forecasts](docs/img/forecasts.png) |
 
-![VaR backtest](docs/img/var-backtest.png)
+![Market regimes](docs/img/regimes.png)
 
 _Screenshots use the built-in synthetic data mode._
 
@@ -166,7 +175,7 @@ _Screenshots use the built-in synthetic data mode._
 
 1. Push this folder to a public GitHub repository.
 2. Go to [share.streamlit.io](https://share.streamlit.io), click **Create app**, pick the repository, and set the main file to `app.py`.
-3. Add the live link at the top of this README and on your resume, plus the CI badge: `![CI](https://github.com/<you>/<repo>/actions/workflows/ci.yml/badge.svg)`.
+3. Add the live link at the top of this README and on your resume.
 
 ## Talking points
 

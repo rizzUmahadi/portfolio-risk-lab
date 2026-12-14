@@ -1,0 +1,8 @@
+{
+  "note": "Supplementary analysis run after the pre-registered study; library defaults only.",
+  "test_period": [
+    "2007-12-04",
+    "2026-12-11"
+  ],
+  "n_days": 4786
+}
