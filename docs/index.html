@@ -20,6 +20,7 @@
   <div class="wrap">
     <a class="brand" href="#top"><span class="dot"></span>Portfolio Risk Lab</a>
     <ul>
+      <li class="keep"><a href="app/">Live demo</a></li>
       <li><a href="#features">Features</a></li>
       <li><a href="#research">Research</a></li>
       <li><a href="#gallery">Screenshots</a></li>
@@ -35,13 +36,18 @@
     <h1>Portfolio Risk Lab</h1>
     <p class="lead">An Aladdin-style risk platform. Enter what you own, for example 40% Apple, 30% an S&amp;P 500 ETF and 30% Treasuries, and it tells you how risky that mix is, suggests a better one, and shows what a 2008-style crisis would do to it. Then it tests its own ideas honestly on 19 years of real data.</p>
     <div class="cta">
-      <a class="btn primary" href="https://github.com/rizzUmahadi/portfolio-risk-lab">
+      <a class="btn primary" href="app/">
+        <svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M8 5v14l11-7z"/></svg>
+        Try the live demo
+      </a>
+      <a class="btn ghost" href="https://github.com/rizzUmahadi/portfolio-risk-lab">
         <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
         View the code
       </a>
       <a class="btn ghost" href="#research">Read the research results</a>
     </div>
-    <a class="hero-shot shot" href="#lb-risk"><img src="img/risk-dashboard.png" alt="Risk dashboard showing volatility, beta, VaR, drawdown and risk contribution for a sample portfolio" width="1500" height="1210"></a>
+    <p class="demo-note">The demo runs the real Python app inside your browser (Streamlit on WebAssembly), on synthetic prices. No install, no server; the first load takes about half a minute.</p>
+    <a class="hero-shot shot" href="app/" title="Open the live demo"><img src="img/risk-dashboard.png" alt="Risk dashboard showing volatility, beta, VaR, drawdown and risk contribution for a sample portfolio" width="1500" height="1210"></a>
   </div>
 </header>
 
@@ -287,6 +293,7 @@
       </div>
       <div class="card">
         <h3>Run it yourself</h3>
+        <p style="color:var(--ink-2);margin:0 0 14px">Or <a href="app/">open the live demo</a>, which runs in the browser with no install.</p>
         <pre class="term"><span class="c"># clone and install</span>
 git clone https://github.com/rizzUmahadi/portfolio-risk-lab
 cd portfolio-risk-lab

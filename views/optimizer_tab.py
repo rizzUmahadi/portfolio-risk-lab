@@ -10,7 +10,7 @@ import streamlit as st
 from riskkit import backtest as bt
 from riskkit import optimize as opt
 from riskkit import risk
-from ui import NEUTRAL, C, fmt, num, pct, show, style_fig, text_table, usd, usd_signed
+from ui import NEUTRAL, C, fmt, md_usd, num, pct, show, style_fig, text_table, usd, usd_signed
 from views.cache import OBJECTIVES, cached_optimize
 from views.context import Context
 
@@ -198,7 +198,7 @@ def render(ctx: Context) -> dict:
     if summ["rebalance_needed"]:
         st.success(f"Rebalance recommended. The largest drift is {pct(summ['max_drift'])} against a "
                    f"{pct(band, 0)} band. Turnover is {pct(summ['turnover'])}, with an estimated cost of "
-                   f"{usd(summ['est_cost'])}. Cash left after trades and costs: {usd(summ['cash_after'])}.")
+                   f"{md_usd(summ['est_cost'])}. Cash left after trades and costs: {md_usd(summ['cash_after'])}.")
     else:
         st.info(f"No trade needed. The largest drift ({pct(summ['max_drift'])}) is inside the {pct(band, 0)} band.")
     trades_view = table[["action", "trade_shares", "trade_value", "price", "current_weight",

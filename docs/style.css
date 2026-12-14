@@ -68,6 +68,7 @@ code { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: .
 }
 .btn:hover { text-decoration: none; transform: translateY(-1px); }
 .btn.primary { background: #fff; color: var(--navy); }
+.demo-note { margin: 16px 0 0; font-size: 14px; color: #94a3b8; max-width: 640px; }
 .btn.ghost { color: #fff; border-color: rgba(255,255,255,.28); }
 .btn.ghost:hover { background: rgba(255,255,255,.08); }
 .btn svg { width: 18px; height: 18px; }

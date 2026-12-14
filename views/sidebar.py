@@ -18,6 +18,9 @@ PRESETS = {
 }
 
 
+# Set by the in-browser build (docs/app/), which runs on Pyodide with no network access.
+WEB_DEMO = bool(os.environ.get("RISKKIT_WEB"))
+
 MC_LABELS = {"t": "Student-t (fat tails)", "normal": "Normal", "bootstrap": "Block bootstrap (real days)"}
 
 
@@ -75,10 +78,16 @@ def render() -> Settings:
                                     "resamples real past days in blocks, so it keeps fat tails, skew and "
                                     "volatility clustering without assuming any distribution.")
 
-        with st.expander("Data source"):
-            source_label = st.radio("Prices", ["Yahoo Finance (live)", "Sample data (offline)"],
-                                    index=1 if os.environ.get("RISKKIT_OFFLINE") else 0)
-            st.caption("Live prices are cached for 12 hours.")
-        source = "auto" if source_label.startswith("Yahoo") else "sample"
+        if WEB_DEMO:
+            # Browsers can't call Yahoo Finance directly (CORS), so the web build is sample-only.
+            st.caption("Browser demo: prices are synthetic. Run the app locally for live "
+                       "Yahoo Finance data.")
+            source = "sample"
+        else:
+            with st.expander("Data source"):
+                source_label = st.radio("Prices", ["Yahoo Finance (live)", "Sample data (offline)"],
+                                        index=1 if os.environ.get("RISKKIT_OFFLINE") else 0)
+                st.caption("Live prices are cached for 12 hours.")
+            source = "auto" if source_label.startswith("Yahoo") else "sample"
     return Settings(holdings, float(portfolio_value), benchmark or "SPY", rf, lookback_years,
                     confidence, horizon, n_sims, mc_dist, source)

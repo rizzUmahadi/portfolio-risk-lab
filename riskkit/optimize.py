@@ -6,13 +6,23 @@ is the annual covariance matrix (daily cov * 252).
 
 from __future__ import annotations
 
+import os
 import warnings
 from dataclasses import dataclass, field
 
-import cvxpy as cp
 import numpy as np
 import pandas as pd
-from scipy.optimize import minimize
+from scipy.optimize import linprog, minimize
+
+try:
+    import cvxpy as cp
+except ImportError:  # e.g. the in-browser build: Pyodide has no cvxpy
+    cp = None
+
+# cvxpy (Clarabel/SCS) is the default solver. Without it, or with
+# RISKKIT_SOLVER=scipy, the same problems are solved with SciPy instead:
+# HiGHS for the linear programmes and SLSQP for the quadratic ones.
+USE_SCIPY = cp is None or os.environ.get("RISKKIT_SOLVER", "").strip().lower() == "scipy"
 
 TRADING_DAYS = 252
 
@@ -97,6 +107,113 @@ def _cvx_constraints(w: cp.Variable, tickers: list[str], cons: Constraints) -> l
     return out
 
 
+# ------------------------------------------------------ SciPy solver backend
+
+@dataclass
+class _LinSys:
+    """Linear constraints on x = [w (n), t (n if a turnover limit is active), extra].
+    t_i >= |w_i - prev_i| turns the 1-norm turnover limit into linear rows."""
+    n: int
+    k: int
+    A_ub: np.ndarray
+    b_ub: np.ndarray
+    A_eq: np.ndarray
+    b_eq: np.ndarray
+    bounds: list
+
+    @property
+    def size(self) -> int:
+        return self.A_eq.shape[1]
+
+
+def _lin_system(tickers: list[str], cons: Constraints, extra_bounds: list | None = None) -> _LinSys:
+    extra_bounds = extra_bounds or []
+    n = len(tickers)
+    prev = _prev_vector(tickers, cons)
+    k = n if prev is not None else 0
+    nv = n + k + len(extra_bounds)
+    rows, rhs = [], []
+    for sector, cap in cons.sector_caps.items():
+        idx = [i for i, t in enumerate(tickers) if cons.sectors.get(t) == sector]
+        if idx:
+            r = np.zeros(nv)
+            r[idx] = 1.0
+            rows.append(r)
+            rhs.append(cap)
+    if prev is not None:
+        for i in range(n):
+            r = np.zeros(nv)
+            r[i], r[n + i] = 1.0, -1.0
+            rows.append(r)
+            rhs.append(prev[i])
+            r = np.zeros(nv)
+            r[i], r[n + i] = -1.0, -1.0
+            rows.append(r)
+            rhs.append(-prev[i])
+        r = np.zeros(nv)
+        r[n:2 * n] = 0.5
+        rows.append(r)
+        rhs.append(cons.max_turnover)
+    a_eq = np.zeros((1, nv))
+    a_eq[0, :n] = 1.0
+    bounds = [(cons.min_weight, cons.max_weight)] * n + [(0.0, None)] * k + list(extra_bounds)
+    return _LinSys(n, k, np.array(rows).reshape(-1, nv), np.array(rhs, dtype=float),
+                   a_eq, np.array([1.0]), bounds)
+
+
+def _add_rows(sys: _LinSys, rows: np.ndarray, rhs: np.ndarray) -> _LinSys:
+    return _LinSys(sys.n, sys.k, np.vstack([sys.A_ub, rows]), np.concatenate([sys.b_ub, rhs]),
+                   sys.A_eq, sys.b_eq, sys.bounds)
+
+
+def _lp(c: np.ndarray, sys: _LinSys) -> np.ndarray:
+    res = linprog(c, A_ub=sys.A_ub if len(sys.b_ub) else None, b_ub=sys.b_ub if len(sys.b_ub) else None,
+                  A_eq=sys.A_eq, b_eq=sys.b_eq, bounds=sys.bounds, method="highs")
+    if res.status != 0:
+        raise ValueError(f"Optimizer could not find a solution ({res.message}). "
+                         "The constraints may be infeasible.")
+    return res.x
+
+
+def _qp(P: np.ndarray, q: np.ndarray, sys: _LinSys, quad: tuple[np.ndarray, float] | None = None) -> np.ndarray:
+    """min 0.5 x'Px + q'x  s.t. the linear system and optionally x'Qx <= limit (SLSQP)."""
+    x0 = _lp(np.zeros(sys.size), sys)  # a feasible start; also detects infeasible constraints
+    cons = [{"type": "eq", "fun": lambda x: sys.A_eq @ x - sys.b_eq, "jac": lambda x: sys.A_eq}]
+    if len(sys.b_ub):
+        cons.append({"type": "ineq", "fun": lambda x: sys.b_ub - sys.A_ub @ x, "jac": lambda x: -sys.A_ub})
+    if quad is not None:
+        Q, limit = quad
+        cons.append({"type": "ineq", "fun": lambda x: np.atleast_1d(limit - x @ Q @ x),
+                     "jac": lambda x: (-2 * Q @ x)[None, :]})
+    res = minimize(lambda x: 0.5 * x @ P @ x + q @ x, x0, jac=lambda x: P @ x + q,
+                   bounds=sys.bounds, constraints=cons, method="SLSQP",
+                   options={"ftol": 1e-15, "maxiter": 2000})
+    x = res.x
+    lo = np.array([b[0] if b[0] is not None else -np.inf for b in sys.bounds])
+    hi = np.array([b[1] if b[1] is not None else np.inf for b in sys.bounds])
+    ok = (np.all(x >= lo - 1e-7) and np.all(x <= hi + 1e-7)
+          and np.all(np.abs(sys.A_eq @ x - sys.b_eq) <= 1e-7)
+          and (not len(sys.b_ub) or np.all(sys.A_ub @ x <= sys.b_ub + 1e-7))
+          and (quad is None or x @ quad[0] @ x <= quad[1] * (1 + 1e-6) + 1e-12))
+    if not ok:
+        raise ValueError(f"Optimizer could not find a solution ({res.message}). "
+                         "The constraints may be infeasible.")
+    return np.clip(x, lo, hi)
+
+
+def _embed(M: np.ndarray, size: int) -> np.ndarray:
+    """Place an n x n matrix in the top-left corner of a size x size zero matrix."""
+    out = np.zeros((size, size))
+    out[:M.shape[0], :M.shape[1]] = M
+    return out
+
+
+def _pad(v: np.ndarray, size: int) -> np.ndarray:
+    out = np.zeros(size)
+    out[:len(v)] = v
+    return out
+
+
 def turnover(w: pd.Series, prev: pd.Series) -> float:
     """One-way turnover between two weight vectors: 0.5 * sum |w - prev|."""
     idx = w.index.union(prev.index)
@@ -111,6 +228,11 @@ def project_to_constraints(w: pd.Series, cons: Constraints) -> pd.Series:
     if abs(w.sum() - 1) < 1e-12 and _satisfies(w.to_numpy(), tickers, cons, 1e-9):
         return w
     cons.check_feasible(len(tickers))
+    if USE_SCIPY:
+        sys = _lin_system(tickers, cons)
+        x = _qp(_embed(2 * np.eye(len(tickers)), sys.size), _pad(-2 * w.to_numpy(), sys.size), sys)[:len(tickers)]
+        x = np.clip(x, max(cons.min_weight, 0.0), cons.max_weight)
+        return pd.Series(x / x.sum(), index=tickers)
     y = cp.Variable(len(tickers))
     _solve(cp.Problem(cp.Minimize(cp.sum_squares(y - w.to_numpy())), _cvx_constraints(y, tickers, cons)))
     x = np.clip(y.value, max(cons.min_weight, 0.0), cons.max_weight)
@@ -141,6 +263,9 @@ def min_variance(cov: pd.DataFrame, cons: Constraints | None = None) -> pd.Serie
     cons = cons or Constraints()
     tickers = list(cov.index)
     cons.check_feasible(len(tickers))
+    if USE_SCIPY:
+        sys = _lin_system(tickers, cons)
+        return _clean(_qp(_embed(2 * cov.to_numpy(), sys.size), np.zeros(sys.size), sys)[:len(tickers)], tickers)
     w = cp.Variable(len(tickers))
     sigma = cp.psd_wrap(cov.to_numpy())
     _solve(cp.Problem(cp.Minimize(cp.quad_form(w, sigma)), _cvx_constraints(w, tickers, cons)))
@@ -153,6 +278,11 @@ def max_return_for_vol(mu: pd.Series, cov: pd.DataFrame, target_vol: float,
     cons = cons or Constraints()
     tickers = list(cov.index)
     cons.check_feasible(len(tickers))
+    if USE_SCIPY:
+        sys = _lin_system(tickers, cons)
+        x = _qp(np.zeros((sys.size, sys.size)), _pad(-mu.reindex(tickers).to_numpy(), sys.size), sys,
+                quad=(_embed(cov.to_numpy(), sys.size), target_vol ** 2))
+        return _clean(x[:len(tickers)], tickers)
     w = cp.Variable(len(tickers))
     sigma = cp.psd_wrap(cov.to_numpy())
     constraints = _cvx_constraints(w, tickers, cons) + [cp.quad_form(w, sigma) <= target_vol ** 2]
@@ -164,6 +294,10 @@ def min_variance_for_return(mu: pd.Series, cov: pd.DataFrame, target_return: flo
                             cons: Constraints | None = None) -> pd.Series:
     cons = cons or Constraints()
     tickers = list(cov.index)
+    if USE_SCIPY:
+        sys = _lin_system(tickers, cons)
+        sys = _add_rows(sys, _pad(-mu.reindex(tickers).to_numpy(), sys.size)[None, :], np.array([-target_return]))
+        return _clean(_qp(_embed(2 * cov.to_numpy(), sys.size), np.zeros(sys.size), sys)[:len(tickers)], tickers)
     w = cp.Variable(len(tickers))
     sigma = cp.psd_wrap(cov.to_numpy())
     constraints = _cvx_constraints(w, tickers, cons) + [mu.reindex(tickers).to_numpy() @ w >= target_return]
@@ -187,10 +321,15 @@ def efficient_frontier(mu: pd.Series, cov: pd.DataFrame, cons: Constraints | Non
     r_min = portfolio_stats(w_min, mu, cov)["return"]
 
     # max achievable return under the constraints (an LP)
-    w = cp.Variable(len(tickers))
-    _solve(cp.Problem(cp.Maximize(mu.reindex(tickers).to_numpy() @ w),
-                      _cvx_constraints(w, tickers, cons)))
-    r_max = float(mu.reindex(tickers).to_numpy() @ w.value)
+    if USE_SCIPY:
+        sys = _lin_system(tickers, cons)
+        x = _lp(_pad(-mu.reindex(tickers).to_numpy(), sys.size), sys)
+        r_max = float(mu.reindex(tickers).to_numpy() @ x[:len(tickers)])
+    else:
+        w = cp.Variable(len(tickers))
+        _solve(cp.Problem(cp.Maximize(mu.reindex(tickers).to_numpy() @ w),
+                          _cvx_constraints(w, tickers, cons)))
+        r_max = float(mu.reindex(tickers).to_numpy() @ w.value)
 
     rows = []
     for target in np.linspace(r_min, r_max, n_points):
@@ -478,6 +617,24 @@ def min_cvar(returns: pd.DataFrame, alpha: float = 0.05, cons: Constraints | Non
     cons.check_feasible(len(tickers))
     r = returns.to_numpy()
     s_count = r.shape[0]
+    if USE_SCIPY:
+        n = len(tickers)
+        sys = _lin_system(tickers, cons, extra_bounds=[(None, None)] + [(0.0, None)] * s_count)
+        base = n + sys.k
+        # u_s >= -r_s.w - z   <=>   -r_s.w - z - u_s <= 0
+        rows = np.zeros((s_count, sys.size))
+        rows[:, :n] = -r
+        rows[:, base] = -1.0
+        rows[np.arange(s_count), base + 1 + np.arange(s_count)] = -1.0
+        rhs = np.zeros(s_count)
+        if target_return is not None:
+            rows = np.vstack([rows, _pad(-returns.mean().to_numpy() * TRADING_DAYS, sys.size)])
+            rhs = np.append(rhs, -target_return)
+        sys = _add_rows(sys, rows, rhs)
+        c = np.zeros(sys.size)
+        c[base] = 1.0
+        c[base + 1:] = 1.0 / (alpha * s_count)
+        return _clean(_lp(c, sys)[:n], tickers)
     w = cp.Variable(len(tickers))
     z = cp.Variable()
     u = cp.Variable(s_count, nonneg=True)

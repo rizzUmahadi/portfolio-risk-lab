@@ -1,0 +1,78 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no">
+  <title>Portfolio Risk Lab · Live demo</title>
+  <meta name="description" content="Portfolio Risk Lab running entirely in your browser: VaR, risk contribution, optimizers, stress tests and volatility forecasts.">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230b1b34'/%3E%3Cpolyline points='5,22 12,15 17,19 27,8' fill='none' stroke='%2360a5fa' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/@stlite/browser@1.14.0/build/stlite.css">
+  <style>
+    html, body { margin: 0; height: 100%; }
+    #splash {
+      position: fixed; inset: 0; z-index: 1000; display: flex; flex-direction: column;
+      align-items: center; justify-content: center; gap: 18px; text-align: center; padding: 24px;
+      background: linear-gradient(180deg, #0b1b34, #13294b); color: #e2e8f0;
+      font-family: Inter, ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+      transition: opacity .4s ease;
+    }
+    #splash.hide { opacity: 0; pointer-events: none; }
+    #splash h1 { margin: 0; font-size: 28px; color: #fff; letter-spacing: -.02em; }
+    #splash p { margin: 0; max-width: 520px; color: #94a3b8; line-height: 1.6; }
+    #splash a { color: #93c5fd; }
+    .spin { width: 38px; height: 38px; border-radius: 50%; border: 3px solid rgba(255,255,255,.15); border-top-color: #60a5fa; animation: s 1s linear infinite; }
+    @keyframes s { to { transform: rotate(360deg); } }
+    #back {
+      position: fixed; right: 16px; bottom: 16px; z-index: 1000001; font: 600 13px system-ui, sans-serif;
+      background: #0b1b34; color: #fff; padding: 8px 12px; border-radius: 8px; text-decoration: none;
+      box-shadow: 0 4px 14px rgba(0,0,0,.2); opacity: .9;
+    }
+    #back:hover { opacity: 1; }
+  </style>
+</head>
+<body>
+  <div id="splash">
+    <div class="spin"></div>
+    <h1>Starting Portfolio Risk Lab</h1>
+    <p id="status">Loading Python in your browser. The first visit downloads about 40 MB and takes 20 to 60 seconds; later visits are faster.</p>
+    <p><a href="../">← Back to the project page</a></p>
+  </div>
+  <a id="back" href="../">← Project page</a>
+  <div id="root"></div>
+  <script type="module">
+    import { mount } from "https://cdn.jsdelivr.net/npm/@stlite/browser@1.14.0/build/stlite.js";
+
+    const status = document.getElementById("status");
+    const splash = document.getElementById("splash");
+    try {
+      const manifest = await (await fetch("files.json", { cache: "no-cache" })).json();
+      const files = Object.fromEntries(Object.entries(manifest).map(([path, url]) => [path, { url }]));
+      mount({
+        entrypoint: "app.py",
+        files,
+        requirements: ["plotly", "openpyxl", "scikit-learn"],
+        env: { RISKKIT_WEB: "1", RISKKIT_OFFLINE: "1" },
+        streamlitConfig: {
+          "theme.base": "light",
+          "theme.primaryColor": "#1f5fbf",
+          "theme.backgroundColor": "#ffffff",
+          "theme.secondaryBackgroundColor": "#f4f6fa",
+          "theme.textColor": "#1a1f2b",
+          "client.toolbarMode": "minimal",
+        },
+      }, document.getElementById("root"));
+      // Hide the splash once Streamlit has drawn the app.
+      const ready = setInterval(() => {
+        if (document.querySelector('[data-testid="stTabs"], [data-testid="stException"]')) {
+          splash.classList.add("hide");
+          setTimeout(() => splash.remove(), 500);
+          clearInterval(ready);
+        }
+      }, 300);
+    } catch (err) {
+      status.textContent = "The app could not start: " + err + ". Try reloading the page.";
+      console.error(err);
+    }
+  </script>
+</body>
+</html>

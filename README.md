@@ -4,7 +4,7 @@
 ![Python](https://img.shields.io/badge/python-3.10%2B-blue)
 ![License: MIT](https://img.shields.io/badge/license-MIT-green)
 
-**Project page: [rizzumahadi.github.io/portfolio-risk-lab](https://rizzumahadi.github.io/portfolio-risk-lab/)**
+**[Live demo](https://rizzumahadi.github.io/portfolio-risk-lab/app/)** (runs in your browser, no install) · **[Project page](https://rizzumahadi.github.io/portfolio-risk-lab/)**
 
 ![Risk dashboard](docs/img/risk-dashboard.png)
 
@@ -173,11 +173,19 @@ See **[docs/METHOD.md](docs/METHOD.md)** for every formula. The design choices m
 
 _Screenshots use the built-in synthetic data mode._
 
-## Deploy it (free)
+## In-browser demo (GitHub Pages)
 
-1. Push this folder to a public GitHub repository.
-2. Go to [share.streamlit.io](https://share.streamlit.io), click **Create app**, pick the repository, and set the main file to `app.py`.
-3. Add the live link at the top of this README and on your resume.
+`docs/app/` runs this same Streamlit app entirely in the visitor's browser with
+[stlite](https://github.com/whitphx/stlite) (Streamlit on Pyodide/WebAssembly), so GitHub Pages can host it
+with no server. Two things differ from the desktop app, both switched on by `RISKKIT_WEB=1`:
+
+- **Synthetic prices only.** Browsers can't call Yahoo Finance directly.
+- **SciPy instead of cvxpy.** cvxpy has no WebAssembly build, so the optimizers fall back to SciPy
+  (HiGHS for the linear programmes, SLSQP for the quadratic ones). `tests/test_web_build.py` checks that
+  both backends give the same weights to within 1e-4. Set `RISKKIT_SOLVER=scipy` to use it locally.
+
+GitHub Pages only serves `docs/`, so the app's sources are copied to `docs/app/src/`. After changing the app, run
+`python scripts/build_web_app.py`; the test suite fails if the copy is out of date.
 
 ## Talking points
 

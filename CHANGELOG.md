@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.1.0 (2026-12-14): in-browser demo and project page
+
+- `docs/` is now a GitHub Pages site: a project page (`docs/index.html`) and the full app running in the visitor's browser (`docs/app/`, Streamlit on Pyodide via stlite, synthetic prices).
+- The optimizers can run without cvxpy: a SciPy backend (HiGHS for linear programmes, SLSQP for quadratic ones) is used when cvxpy isn't installed or `RISKKIT_SOLVER=scipy`. New tests pin it to the cvxpy results within 1e-4.
+- `scripts/build_web_app.py` copies the app into `docs/app/src/`; a test fails if the copy is stale.
+- Fix: dollar amounts in Markdown sentences are escaped, so two of them in one line are no longer rendered as LaTeX.
+
 ## 2.0.0 (2026-12-13): real-data results
 
 - The pre-registered study was run on live market data (2007-12-04 to 2026-12-11, 4,786 days) with every setting unchanged. Results are committed in `research/results/live/` and written up against the hypotheses in `docs/RESEARCH.md`; the Research tab now shows them.

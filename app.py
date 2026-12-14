@@ -40,7 +40,12 @@ with head_l:
         f'<span class="pill">Benchmark {ctx.benchmark}</span>', unsafe_allow_html=True)
 download_slot = head_r.empty()
 
-if ctx.used == "sample":
+if ctx.used == "sample" and sidebar.WEB_DEMO:
+    st.info("This copy runs entirely **in your browser** on **synthetic prices**, so it works offline and "
+            "needs no server. Every calculation is the real code. For live Yahoo Finance prices, run it "
+            "locally: [github.com/rizzUmahadi/portfolio-risk-lab]"
+            "(https://github.com/rizzUmahadi/portfolio-risk-lab).", icon="ℹ️")
+elif ctx.used == "sample":
     st.info("These are **synthetic prices**, not real ones. They show how the method works. "
             "Choose Yahoo Finance under *Data source* when you're online.", icon="ℹ️")
 

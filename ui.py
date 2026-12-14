@@ -55,6 +55,11 @@ def usd(x) -> str:
     return f"-${abs(x):,.0f}" if x < 0 else f"${x:,.0f}"
 
 
+def md_usd(x) -> str:
+    """usd() for Markdown text: escapes $ so two amounts in one sentence aren't read as LaTeX."""
+    return usd(x).replace("$", "\\$")
+
+
 def usd_signed(x) -> str:
     return usd(x) if x < 0 else "+" + usd(x)
 

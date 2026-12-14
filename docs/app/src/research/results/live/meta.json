@@ -1,0 +1,75 @@
+{
+  "source": "live",
+  "test_period": [
+    "2007-12-04",
+    "2026-12-11"
+  ],
+  "n_days": 4786,
+  "config": {
+    "universe": [
+      "SPY",
+      "EFA",
+      "EEM",
+      "IEF",
+      "TLT",
+      "LQD",
+      "VNQ",
+      "GLD"
+    ],
+    "start": "2004-12-01",
+    "lookback": 756,
+    "cov_window": 252,
+    "freq": "ME",
+    "cost_bps": 10.0,
+    "shrinkage": 0.2,
+    "max_weight": 0.4,
+    "hmm_stress_exposure": 0.5,
+    "garch_horizon": 21,
+    "n_boot": 2000,
+    "block": 21.0,
+    "seed": 0,
+    "crises": [
+      [
+        "Global financial crisis",
+        "2008-09-01",
+        "2009-03-09"
+      ],
+      [
+        "Euro crisis / US downgrade",
+        "2011-07-22",
+        "2011-10-03"
+      ],
+      [
+        "Covid crash",
+        "2020-02-19",
+        "2020-03-23"
+      ],
+      [
+        "2022 rate shock",
+        "2022-01-03",
+        "2022-10-12"
+      ]
+    ],
+    "baseline": "Risk parity",
+    "overlays": [
+      "Vol target (EWMA)",
+      "Vol target (GARCH)",
+      "Vol target (gradient boosting)",
+      "HMM regime"
+    ],
+    "statics": [
+      "Equal weight (buy & hold)",
+      "Equal weight",
+      "Minimum variance",
+      "Risk parity",
+      "Minimum CVaR"
+    ],
+    "extra": {}
+  },
+  "riskkit_version": "1.6.0",
+  "generated": "2026-12-13T04:37:58+00:00",
+  "runtime_seconds": 127.0,
+  "data_last_date": "2026-12-11",
+  "numpy": "2.4.6",
+  "pandas": "3.1.2"
+}

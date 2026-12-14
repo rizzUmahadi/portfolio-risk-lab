@@ -11,7 +11,7 @@ import streamlit as st
 from riskkit import risk
 from riskkit.data import RATES_TICKER
 from riskkit.insights import portfolio_insights
-from ui import DIVERGING, LOSS, NEUTRAL, C, fmt, insight_box, num, pct, show, style_fig, text_table, usd
+from ui import DIVERGING, LOSS, NEUTRAL, C, fmt, insight_box, md_usd, num, pct, show, style_fig, text_table, usd
 from views.cache import cached_factor_risk, cached_liquidity, load_volumes
 from views.context import Context
 
@@ -56,9 +56,9 @@ def render(ctx: Context) -> dict:
         st.markdown("##### In plain English")
         st.markdown(
             f"On a bad {hz.replace('-', ' ')} (the worst {alpha:.0%}), this portfolio could lose about "
-            f"**{usd(rep['hist_var'] * portfolio_value)}** based on history "
-            f"(**{usd(rep['mc_var'] * portfolio_value)}** in {n_sims:,} simulations). When it goes past "
-            f"that line, the average loss is about **{usd(rep['hist_es'] * portfolio_value)}**. "
+            f"**{md_usd(rep['hist_var'] * portfolio_value)}** based on history "
+            f"(**{md_usd(rep['mc_var'] * portfolio_value)}** in {n_sims:,} simulations). When it goes past "
+            f"that line, the average loss is about **{md_usd(rep['hist_es'] * portfolio_value)}**. "
             f"The worst fall in the period was **{pct(rep['drawdown'].max_drawdown)}**"
             + (f", recovered by {rep['drawdown'].recovery_date:%b %Y}." if rep["drawdown"].recovery_date
                is not None else ", and it has not fully recovered yet."))
