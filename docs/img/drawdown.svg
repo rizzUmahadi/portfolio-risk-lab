@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 880 258" role="img" aria-label="Worst peak-to-trough drawdown, 2007 to 2026" font-family="Inter,system-ui,sans-serif" font-size="13">
+<text x="208" y="27" text-anchor="end" fill="#334155">S&amp;P 500 (SPY)</text>
+<rect x="220" y="14" width="521.0" height="20" rx="3" fill="#dc2626"/>
+<text x="749.0" y="28" fill="#0f172a" font-weight="600">-53.9%</text>
+<text x="208" y="61" text-anchor="end" fill="#334155">Equal weight</text>
+<rect x="220" y="48" width="322.4" height="20" rx="3" fill="#94a3b8"/>
+<text x="550.4" y="62" fill="#0f172a" font-weight="600">-33.4%</text>
+<text x="208" y="95" text-anchor="end" fill="#334155">Risk parity</text>
+<rect x="220" y="82" width="228.0" height="20" rx="3" fill="#2563eb"/>
+<text x="456.0" y="96" fill="#0f172a" font-weight="600">-23.6%</text>
+<text x="208" y="129" text-anchor="end" fill="#334155">Minimum CVaR</text>
+<rect x="220" y="116" width="223.0" height="20" rx="3" fill="#0d9488"/>
+<text x="451.0" y="130" fill="#0f172a" font-weight="600">-23.1%</text>
+<text x="208" y="163" text-anchor="end" fill="#334155">Vol target (GARCH)</text>
+<rect x="220" y="150" width="216.8" height="20" rx="3" fill="#d97706"/>
+<text x="444.8" y="164" fill="#0f172a" font-weight="600">-22.4%</text>
+<text x="208" y="197" text-anchor="end" fill="#334155">Vol target (gradient boosting)</text>
+<rect x="220" y="184" width="184.8" height="20" rx="3" fill="#d97706"/>
+<text x="412.8" y="198" fill="#0f172a" font-weight="600">-19.1%</text>
+<text x="208" y="231" text-anchor="end" fill="#334155">HMM regime</text>
+<rect x="220" y="218" width="219.5" height="20" rx="3" fill="#9333ea"/>
+<text x="447.5" y="232" fill="#0f172a" font-weight="600">-22.7%</text>
+</svg>

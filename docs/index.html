@@ -1,0 +1,324 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Portfolio Risk Lab · Portfolio risk analytics, optimization and stress testing in Python</title>
+  <meta name="description" content="An Aladdin-style portfolio risk platform in Python: VaR and expected shortfall, risk contribution, seven constrained optimizers, crisis stress tests, volatility forecasting, and a pre-registered 19-year research study.">
+  <meta property="og:title" content="Portfolio Risk Lab">
+  <meta property="og:description" content="Portfolio risk analytics, optimization and stress testing in Python, with an honest 19-year out-of-sample research study.">
+  <meta property="og:type" content="website">
+  <meta property="og:url" content="https://rizzumahadi.github.io/portfolio-risk-lab/">
+  <meta property="og:image" content="https://rizzumahadi.github.io/portfolio-risk-lab/img/risk-dashboard.png">
+  <meta name="twitter:card" content="summary_large_image">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230b1b34'/%3E%3Cpolyline points='5,22 12,15 17,19 27,8' fill='none' stroke='%2360a5fa' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+<nav class="nav">
+  <div class="wrap">
+    <a class="brand" href="#top"><span class="dot"></span>Portfolio Risk Lab</a>
+    <ul>
+      <li><a href="#features">Features</a></li>
+      <li><a href="#research">Research</a></li>
+      <li><a href="#gallery">Screenshots</a></li>
+      <li><a href="#engineering">Engineering</a></li>
+      <li class="keep"><a href="https://github.com/rizzUmahadi/portfolio-risk-lab">GitHub ↗</a></li>
+    </ul>
+  </div>
+</nav>
+
+<header class="hero" id="top">
+  <div class="wrap">
+    <span class="eyebrow">Python · Quantitative risk · Open source</span>
+    <h1>Portfolio Risk Lab</h1>
+    <p class="lead">An Aladdin-style risk platform. Enter what you own, for example 40% Apple, 30% an S&amp;P 500 ETF and 30% Treasuries, and it tells you how risky that mix is, suggests a better one, and shows what a 2008-style crisis would do to it. Then it tests its own ideas honestly on 19 years of real data.</p>
+    <div class="cta">
+      <a class="btn primary" href="https://github.com/rizzUmahadi/portfolio-risk-lab">
+        <svg viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z"/></svg>
+        View the code
+      </a>
+      <a class="btn ghost" href="#research">Read the research results</a>
+    </div>
+    <a class="hero-shot shot" href="#lb-risk"><img src="img/risk-dashboard.png" alt="Risk dashboard showing volatility, beta, VaR, drawdown and risk contribution for a sample portfolio" width="1500" height="1210"></a>
+  </div>
+</header>
+
+<div class="wrap">
+  <div class="stats">
+    <div class="stat"><b>380</b><span>automated tests, run in CI on Python 3.10 to 3.13</span></div>
+    <div class="stat"><b>19 years</b><span>of real market data in the research study (4,786 trading days)</span></div>
+    <div class="stat"><b>7</b><span>optimizers that all respect the same weight, sector and turnover limits</span></div>
+    <div class="stat"><b>−54% → −24%</b><span>worst drawdown, S&amp;P 500 vs. risk parity, 2007 to 2026</span></div>
+  </div>
+</div>
+
+<!-- What it answers -->
+<section id="overview">
+  <div class="wrap">
+    <div class="section-head">
+      <span class="eyebrow">What it does</span>
+      <h2>Three questions every portfolio manager asks</h2>
+      <p>The maths lives in a small, fully tested Python library (<code>riskkit/</code>) with no UI code in it. A Streamlit app, a FastAPI service and a research harness all sit on top of the same library.</p>
+    </div>
+    <div class="grid-3">
+      <div class="card">
+        <div class="icon i-blue"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M7 15l4-4 3 3 5-6"/></svg></div>
+        <div class="q">How risky is this?</div>
+        <h3>Risk dashboard</h3>
+        <ul>
+          <li>Volatility, beta, Sharpe, Sortino, correlation, max drawdown</li>
+          <li>VaR and expected shortfall: historical, parametric, Monte Carlo, block bootstrap</li>
+          <li>Risk contribution: which holding is really driving risk</li>
+          <li>Factor risk split into market, rates and stock-specific</li>
+        </ul>
+      </div>
+      <div class="card">
+        <div class="icon i-teal"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 3"/></svg></div>
+        <div class="q">Is there a better mix?</div>
+        <h3>Optimizer and rebalancer</h3>
+        <ul>
+          <li>Max Sharpe, min variance, target vol, risk parity, HRP, min CVaR, Black-Litterman</li>
+          <li>Real constraints: weight caps, sector caps, turnover limits</li>
+          <li>Rebalancing trades that can never overdraw the account</li>
+          <li>Walk-forward backtest with transaction costs</li>
+        </ul>
+      </div>
+      <div class="card">
+        <div class="icon i-red"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9L1.8 18a2 2 0 001.7 3h17a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z"/></svg></div>
+        <div class="q">What happens in a crisis?</div>
+        <h3>Stress-test engine</h3>
+        <ul>
+          <li>Replays 2008, the Covid crash and the 2022 rate shock on today's holdings</li>
+          <li>Custom shocks such as "stocks −20%, rates +2pp" through a factor model</li>
+          <li>Loss per position, so you see what hurts most</li>
+          <li>Holdings with no history in a window are proxied and flagged</li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- Feature deep dives -->
+<section class="alt" id="features">
+  <div class="wrap">
+    <div class="section-head">
+      <span class="eyebrow">Inside the app</span>
+      <h2>Finance concepts turned into working, tested code</h2>
+      <p>The calculations are unit tested, and the important ones are checked against closed-form answers or reference libraries.</p>
+    </div>
+
+    <div class="feature">
+      <div class="copy">
+        <span class="tag">Risk</span><span class="tag">VaR validation</span>
+        <h3>VaR that is checked, not just reported</h3>
+        <p>Four VaR models (historical, normal, Student-t and EWMA) forecast each day's risk using only past data. The app then counts how often reality broke through the forecast.</p>
+        <ul>
+          <li><b>Kupiec test</b> checks whether the number of breaches matches the confidence level.</li>
+          <li><b>Christoffersen test</b> checks whether breaches cluster together, which is what happens in a real crisis.</li>
+          <li>Risk contribution uses the Euler decomposition, so the pieces add up exactly to portfolio volatility.</li>
+        </ul>
+      </div>
+      <a class="shot" href="#lb-var"><img src="img/var-backtest.png" alt="VaR backtest chart showing daily returns, the VaR line and breaches" loading="lazy" width="1140" height="810"></a>
+    </div>
+
+    <div class="feature flip">
+      <div class="copy">
+        <span class="tag">Optimization</span><span class="tag">Constraints</span>
+        <h3>Optimizers that behave like a real mandate</h3>
+        <p>Unconstrained optimizers love to put everything in one asset. Here, seven methods share one set of rules: weight caps, sector caps and a turnover limit.</p>
+        <ul>
+          <li>Max Sharpe with sector caps scans the constrained frontier and then refines the peak exactly. It matches the closed-form answer to 1e-6.</li>
+          <li>Ledoit-Wolf covariance shrinkage, which matches scikit-learn to 1e-10.</li>
+          <li>The backtest shows the Sharpe the optimizer <i>promised</i> next to the Sharpe it delivered out of sample.</li>
+        </ul>
+      </div>
+      <a class="shot" href="#lb-opt"><img src="img/optimizer.png" alt="Optimizer tab with efficient frontier and suggested weights" loading="lazy" width="1140" height="900"></a>
+    </div>
+
+    <div class="feature">
+      <div class="copy">
+        <span class="tag">Stress testing</span>
+        <h3>Replaying real crises on today's portfolio</h3>
+        <p>Models built on calm markets fail in a crisis. The stress engine applies the actual returns from 2008, March 2020 and 2022 to your current weights, and shows the loss for each position.</p>
+        <ul>
+          <li>2022 matters most: stocks and bonds fell together, which a correlation estimated in calm years misses.</li>
+          <li>Custom scenarios use each holding's equity and rate betas.</li>
+        </ul>
+      </div>
+      <a class="shot" href="#lb-stress"><img src="img/stress-tests.png" alt="Stress test results for the 2008, Covid and 2022 scenarios" loading="lazy" width="1140" height="1200"></a>
+    </div>
+
+    <div class="feature flip">
+      <div class="copy">
+        <span class="tag">Forecasting</span><span class="tag">Regimes</span>
+        <h3>Volatility forecasts and market regimes</h3>
+        <p>EWMA, GARCH, HAR and gradient boosting compete out of sample. They are scored with the QLIKE loss and compared with a Diebold-Mariano significance test, and a leakage test proves no forecast sees the future.</p>
+        <ul>
+          <li>A hidden Markov model labels calm and stressed regimes.</li>
+          <li>The app separates what you could have known at the time from what is only visible with hindsight.</li>
+        </ul>
+      </div>
+      <a class="shot" href="#lb-fc"><img src="img/forecasts.png" alt="Volatility forecast comparison chart" loading="lazy" width="1140" height="720"></a>
+    </div>
+  </div>
+</section>
+
+<!-- Research -->
+<section id="research">
+  <div class="wrap">
+    <div class="section-head">
+      <span class="eyebrow">Research study</span>
+      <h2>Do smarter risk models make a better portfolio?</h2>
+      <p>A pre-registered, walk-forward study on real data: 8 asset-class ETFs plus T-bills, December 2007 to December 2026, monthly rebalancing, 10 bps costs and a 3-year rolling training window. All settings were fixed before the run and never changed afterwards.</p>
+    </div>
+
+    <div class="findings">
+      <div class="finding">
+        <h3>The overlays did not beat "just hold a bit more cash"</h3>
+        <p>Volatility targeting (EWMA, GARCH, gradient boosting) and the HMM regime overlay all cut 1-day tail loss against risk parity, and those gaps were significant (p ≤ 0.004). Against an exposure-matched control holding the same average cash, none was significant on Sharpe, drawdown or expected shortfall. The closest was GARCH on ES, at p = 0.055.</p>
+      </div>
+      <div class="finding">
+        <h3>Diversification did the real work</h3>
+        <p>Risk parity's worst drawdown was −23.6%, against −53.9% for the S&amp;P 500, with 7.8% volatility instead of 19.8%. The price was return: 5.0% a year against 10.6%. No strategy beat the S&amp;P 500 on return or Sharpe.</p>
+      </div>
+      <div class="finding">
+        <h3>GARCH was the best volatility forecaster; machine learning was not</h3>
+        <p>GARCH(1,1) beat EWMA on QLIKE (p = 0.018 on the portfolio, p &lt; 0.001 on SPY). Gradient boosting was worse than EWMA on the portfolio (p = 0.004).</p>
+      </div>
+      <div class="finding">
+        <h3>VaR got the average right but missed the clustering</h3>
+        <p>Historical VaR breached on 5.6% of days and normal VaR on 5.3%, against a 5% target, but the breaches bunched together in stressed periods. EWMA VaR came closest to passing, with 219 breaches against 227 expected.</p>
+      </div>
+    </div>
+
+    <div class="chart-card">
+      <h3>Worst peak-to-trough drawdown</h3>
+      <p class="sub">Real data, December 2007 to December 2026, after costs.</p>
+      <img src="img/drawdown.svg" alt="Bar chart: S&amp;P 500 worst drawdown -53.9%, equal weight -33.4%, risk parity -23.6%, minimum CVaR -23.1%, GARCH vol target -22.4%, gradient boosting vol target -19.1%, HMM regime -22.7%" width="880" height="258">
+    </div>
+
+    <div class="chart-card">
+      <h3>Growth of $1</h3>
+      <p class="sub">Study strategies after 10 bps transaction costs. The regime and volatility overlays track risk parity closely, which is the point of finding 1.</p>
+      <img src="img/growth.svg" alt="Line chart of growth of one dollar from 2007 to 2026 for equal weight, risk parity, minimum CVaR, GARCH volatility target and HMM regime strategies" width="880" height="380" loading="lazy">
+    </div>
+
+    <div class="table-wrap">
+      <table>
+        <thead><tr><th>Strategy</th><th>CAGR</th><th>Volatility</th><th>Sharpe</th><th>Max drawdown</th><th>ES 95% (1-day)</th></tr></thead>
+        <tbody>
+          <tr><td>S&amp;P 500 (SPY)</td><td>10.6%</td><td>19.8%</td><td>0.54</td><td class="neg">−53.9%</td><td>3.03%</td></tr>
+          <tr class="hl"><td>Risk parity</td><td>5.0%</td><td>7.8%</td><td>0.48</td><td class="neg">−23.6%</td><td>1.15%</td></tr>
+          <tr><td>Minimum CVaR</td><td>4.8%</td><td>6.8%</td><td>0.52</td><td class="neg">−23.1%</td><td>1.00%</td></tr>
+          <tr><td>Vol target (gradient boosting)</td><td>5.0%</td><td>7.0%</td><td>0.52</td><td class="neg">−19.1%</td><td>1.04%</td></tr>
+          <tr><td>HMM regime</td><td>4.6%</td><td>6.7%</td><td>0.49</td><td class="neg">−22.7%</td><td>0.99%</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <p class="note">Statistical tests are paired block-bootstrap tests with a Holm correction. The S&amp;P 500 comparison, the VaR backtest and the forecast tests are supplementary: they were not in the pre-registered plan and are labelled that way. Full plan and results: <a href="https://github.com/rizzUmahadi/portfolio-risk-lab/blob/main/docs/RESEARCH.md">docs/RESEARCH.md</a>.</p>
+
+    <blockquote class="quote">"My hypothesis was that smarter volatility forecasts would make a better strategy. The data said no: once I compared against a portfolio holding the same amount of cash, the edge disappeared. I'd rather show that than a backtest tuned until it looked good."</blockquote>
+  </div>
+</section>
+
+<!-- Gallery -->
+<section class="alt" id="gallery">
+  <div class="wrap">
+    <div class="section-head">
+      <span class="eyebrow">Screenshots</span>
+      <h2>A tour of the app</h2>
+      <p>Click any screenshot to enlarge it. These use the app's built-in synthetic data mode; the research results above use real market data.</p>
+    </div>
+    <div class="gallery">
+      <a href="#lb-risk"><img src="img/risk-dashboard.png" alt="Risk dashboard" loading="lazy"><span>Risk dashboard</span></a>
+      <a href="#lb-opt"><img src="img/optimizer.png" alt="Optimizer" loading="lazy"><span>Optimizer and backtest</span></a>
+      <a href="#lb-stress"><img src="img/stress-tests.png" alt="Stress tests" loading="lazy"><span>Stress tests</span></a>
+      <a href="#lb-var"><img src="img/var-backtest.png" alt="VaR backtest" loading="lazy"><span>VaR backtest (Kupiec, Christoffersen)</span></a>
+      <a href="#lb-factor"><img src="img/factor-risk.png" alt="Factor risk" loading="lazy"><span>Factor risk decomposition</span></a>
+      <a href="#lb-bl"><img src="img/black-litterman.png" alt="Black-Litterman views" loading="lazy"><span>Black-Litterman views</span></a>
+      <a href="#lb-fc"><img src="img/forecasts.png" alt="Volatility forecasts" loading="lazy"><span>Volatility forecasts</span></a>
+      <a href="#lb-reg"><img src="img/regimes.png" alt="Market regimes" loading="lazy"><span>Market regimes (HMM)</span></a>
+    </div>
+  </div>
+</section>
+
+<!-- Engineering -->
+<section id="engineering">
+  <div class="wrap">
+    <div class="section-head">
+      <span class="eyebrow">Engineering</span>
+      <h2>Built like software someone else will rely on</h2>
+    </div>
+    <div class="grid-2">
+      <div class="card">
+        <h3>Quality and correctness</h3>
+        <ul class="checklist">
+          <li>380 pytest tests: closed-form checks, reference-library comparisons, property tests on 200 random portfolios, a golden-value regression test</li>
+          <li>Leakage tests prove the backtest and forecasts never see future data</li>
+          <li>GitHub Actions CI runs lint and tests on Python 3.10, 3.11 and 3.13, with pinned and latest dependencies</li>
+          <li>Every formula and caveat documented in <a href="https://github.com/rizzUmahadi/portfolio-risk-lab/blob/main/docs/METHOD.md">docs/METHOD.md</a></li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>Service and operations</h3>
+        <ul class="checklist">
+          <li>FastAPI service for risk, optimization, stress tests, forecasts and regimes, with a background job queue</li>
+          <li>API keys stored as hashes, per-portfolio ownership, rate limits and an audit log</li>
+          <li>Saved portfolios with risk limits and a monitor that never reports "unmeasurable" as "safe"</li>
+          <li>Docker Compose runs the app, the API and the daily limit monitor in one command</li>
+        </ul>
+      </div>
+    </div>
+
+    <div class="grid-2" style="margin-top:20px">
+      <div class="card">
+        <h3>Tech stack</h3>
+        <div class="stack">
+          <span>Python</span><span>pandas</span><span>NumPy</span><span>SciPy</span><span>cvxpy</span><span>scikit-learn</span><span>Plotly</span><span>Streamlit</span><span>FastAPI</span><span>SQLite</span><span>Docker</span><span>pytest</span><span>ruff</span><span>GitHub Actions</span><span>yfinance</span>
+        </div>
+        <h3 style="margin-top:24px">Honest limitations</h3>
+        <ul style="color:var(--ink-2);padding-left:18px;margin:8px 0 0">
+          <li>Everything is estimated from the past, and correlations jump toward 1 in crises.</li>
+          <li>Custom stress scenarios are linear; options and credit spreads are not modelled.</li>
+          <li>Backtests can still mislead through survivorship bias.</li>
+        </ul>
+      </div>
+      <div class="card">
+        <h3>Run it yourself</h3>
+        <pre class="term"><span class="c"># clone and install</span>
+git clone https://github.com/rizzUmahadi/portfolio-risk-lab
+cd portfolio-risk-lab
+python -m venv .venv &amp;&amp; source .venv/bin/activate
+pip install -r requirements.txt
+
+<span class="c"># the app, at localhost:8501</span>
+streamlit run app.py
+
+<span class="c"># or everything: app, API and monitor</span>
+docker compose up</pre>
+      </div>
+    </div>
+  </div>
+</section>
+
+<footer>
+  <div class="wrap">
+    <div>Portfolio Risk Lab · MIT License · Built by mahadi</div>
+    <div><a href="https://github.com/rizzUmahadi/portfolio-risk-lab">github.com/rizzUmahadi/portfolio-risk-lab</a></div>
+  </div>
+</footer>
+
+<!-- Lightboxes -->
+<div class="lightbox" id="lb-risk"><a class="close" href="#gallery" aria-label="Close"></a><a class="x" href="#gallery" aria-label="Close">×</a><img src="img/risk-dashboard.png" alt="Risk dashboard" loading="lazy"></div>
+<div class="lightbox" id="lb-opt"><a class="close" href="#gallery" aria-label="Close"></a><a class="x" href="#gallery" aria-label="Close">×</a><img src="img/optimizer.png" alt="Optimizer" loading="lazy"></div>
+<div class="lightbox" id="lb-stress"><a class="close" href="#gallery" aria-label="Close"></a><a class="x" href="#gallery" aria-label="Close">×</a><img src="img/stress-tests.png" alt="Stress tests" loading="lazy"></div>
+<div class="lightbox" id="lb-var"><a class="close" href="#gallery" aria-label="Close"></a><a class="x" href="#gallery" aria-label="Close">×</a><img src="img/var-backtest.png" alt="VaR backtest" loading="lazy"></div>
+<div class="lightbox" id="lb-factor"><a class="close" href="#gallery" aria-label="Close"></a><a class="x" href="#gallery" aria-label="Close">×</a><img src="img/factor-risk.png" alt="Factor risk" loading="lazy"></div>
+<div class="lightbox" id="lb-bl"><a class="close" href="#gallery" aria-label="Close"></a><a class="x" href="#gallery" aria-label="Close">×</a><img src="img/black-litterman.png" alt="Black-Litterman views" loading="lazy"></div>
+<div class="lightbox" id="lb-fc"><a class="close" href="#gallery" aria-label="Close"></a><a class="x" href="#gallery" aria-label="Close">×</a><img src="img/forecasts.png" alt="Volatility forecasts" loading="lazy"></div>
+<div class="lightbox" id="lb-reg"><a class="close" href="#gallery" aria-label="Close"></a><a class="x" href="#gallery" aria-label="Close">×</a><img src="img/regimes.png" alt="Market regimes" loading="lazy"></div>
+
+</body>
+</html>

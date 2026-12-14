@@ -4,6 +4,8 @@
 ![Python](https://img.shields.io/badge/python-3.10%2B-blue)
 ![License: MIT](https://img.shields.io/badge/license-MIT-green)
 
+**Project page: [rizzumahadi.github.io/portfolio-risk-lab](https://rizzumahadi.github.io/portfolio-risk-lab/)**
+
 ![Risk dashboard](docs/img/risk-dashboard.png)
 
 An Aladdin-style risk analytics tool in Python. You enter what you own, for example 40% Apple, 30% S&P 500 ETF and 30% Treasury bonds. The app answers three questions:
