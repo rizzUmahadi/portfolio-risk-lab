@@ -33,9 +33,10 @@ Run the tests:
 
 ```bash
 pip install arch hmmlearn   # optional: reference libraries the tests compare against
-pytest -q        # ~350 tests: closed-form and reference checks, leakage tests, property tests,
-                 # a golden-value regression test, API tests, app smoke tests
-ruff check .     # lint (also runs in GitHub Actions on every push)
+pytest -q -n auto   # ~390 tests in parallel (pytest-xdist); plain `pytest -q` runs them one by one.
+                    # Closed-form and reference checks, leakage tests, property tests,
+                    # a golden-value regression test, API tests, app smoke tests
+ruff check .        # lint (also runs in GitHub Actions on every push)
 ```
 
 ## API, Docker and monitoring
@@ -124,7 +125,7 @@ riskkit/               the maths: no Streamlit imports, fully unit tested
   stress.py            historical crisis replay, factor betas, custom shock scenarios
   insights.py          rule-based plain-English takeaways
   report.py            Excel export
-.github/workflows/     CI: lint + tests on Python 3.10, 3.11, 3.13 (pinned and latest deps)
+.github/workflows/     CI: lint + parallel tests on Python 3.10, 3.11, 3.13 (pinned and latest deps), uv cache; see docs/CI.md
 research/              pre-registered allocation study (study.py, run.py, supplementary.py, results/)
 tests/                 pytest suite; fixtures/ holds a frozen price file and golden values
 requirements-lock.txt  exact versions the test suite was verified with

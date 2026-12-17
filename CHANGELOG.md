@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.2.0 (2026-12-17): faster CI
+
+- CI installs dependencies with uv from a wheel cache saved in the GitHub Actions cache (keyed on the requirements files and Python version), instead of pip.
+- Tests run in parallel with pytest-xdist (`pytest -n auto`). Each worker is limited to one BLAS/OpenMP thread (`tests/conftest.py` and the CI environment); without that, four workers each starting four math threads made the parallel run about twice as slow as the serial one.
+- Local measurements (4-CPU sandbox, median of 3): test suite 5 min 1 s serial to 1 min 57 s parallel; dependency install with a warm cache 12-15 s (pip) to under 1 s (uv). Method and how to read the real GitHub Actions numbers: `docs/CI.md`.
+- `pytest-xdist` added to `requirements.txt` and the lock file. No test changes were needed: tests already use `tmp_path` for the SQLite database, heartbeat file and research output.
+
 ## 2.1.0 (2026-12-14): in-browser demo and project page
 
 - `docs/` is now a GitHub Pages site: a project page (`docs/index.html`) and the full app running in the visitor's browser (`docs/app/`, Streamlit on Pyodide via stlite, synthetic prices).

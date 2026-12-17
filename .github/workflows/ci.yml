@@ -22,15 +22,30 @@ jobs:
             requirements: requirements.txt -r requirements-api.txt
     env:
       RISKKIT_OFFLINE: "1"   # tests use frozen fixtures and synthetic data, no network
+      # One BLAS/OpenMP thread per pytest-xdist worker. Without this, each of the
+      # 4 workers starts 4 math threads and the parallel run is slower than serial.
+      OMP_NUM_THREADS: "1"
+      OPENBLAS_NUM_THREADS: "1"
+      MKL_NUM_THREADS: "1"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: ${{ matrix.python-version }}
-          cache: pip
-      - run: pip install -r ${{ matrix.requirements }} ruff arch hmmlearn
+      # uv installs from a wheel cache that is saved to the Actions cache and keyed on
+      # the requirements files, so a run with unchanged dependencies downloads nothing.
+      - uses: astral-sh/setup-uv@v7
+        with:
+          python-version: ${{ matrix.python-version }}
+          activate-environment: true
+          enable-cache: true
+          cache-dependency-glob: "requirements*.txt"
+          cache-suffix: py${{ matrix.python-version }}
+      - name: Install dependencies
+        run: uv pip install -r ${{ matrix.requirements }} ruff arch hmmlearn
       - run: ruff check .
-      - run: pytest -q
+      - name: Tests (parallel, one worker per CPU)
+        run: pytest -q -n auto --durations=10
 
   docker:
     runs-on: ubuntu-latest
