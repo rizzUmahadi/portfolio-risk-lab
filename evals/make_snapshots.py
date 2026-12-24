@@ -2,7 +2,10 @@
 
 Every eval run must see the same numbers, so the eval never recomputes risk:
 it reads these files. They are built from the synthetic sample prices with a
-fixed end date and fixed seeds, so anyone can rebuild them byte for byte:
+fixed end date and fixed seeds, so anyone can rebuild them. A rebuild matches the
+files exactly except for the last bits of a float: different CPUs (and BLAS builds)
+round sums in a different order, so --check allows a relative difference of 1e-9,
+far below the 2-4 digits any answer shows:
 
     python evals/make_snapshots.py           # (re)write the files
     python evals/make_snapshots.py --check   # exit 1 if they would change (run in tests)
@@ -12,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import sys
 from pathlib import Path
 
@@ -59,6 +63,28 @@ def render(pid: str) -> str:
     return json.dumps(snapshot(pid), indent=1) + "\n"
 
 
+REL_TOL = 1e-9
+
+
+def same(a, b, rel: float = REL_TOL) -> bool:
+    """Equal JSON, except that floats may differ by `rel` (CPU rounding noise)."""
+    if isinstance(a, dict) and isinstance(b, dict):
+        return a.keys() == b.keys() and all(same(a[k], b[k], rel) for k in a)
+    if isinstance(a, list) and isinstance(b, list):
+        return len(a) == len(b) and all(same(x, y, rel) for x, y in zip(a, b, strict=True))
+    if isinstance(a, float) or isinstance(b, float):
+        if isinstance(a, bool) or isinstance(b, bool) or not isinstance(a, (int, float)) \
+                or not isinstance(b, (int, float)):
+            return False
+        return math.isclose(a, b, rel_tol=rel, abs_tol=1e-15)
+    return a == b
+
+
+def is_current(pid: str) -> bool:
+    path = OUT / f"{pid}.json"
+    return path.exists() and same(json.loads(path.read_text()), snapshot(pid))
+
+
 def load(pid: str) -> dict:
     return json.loads((OUT / f"{pid}.json").read_text())
 
@@ -69,13 +95,13 @@ if __name__ == "__main__":
     check = ap.parse_args().check
     stale = []
     for pid in PORTFOLIOS:
-        text, path = render(pid), OUT / f"{pid}.json"
+        path = OUT / f"{pid}.json"
         if check:
-            if not path.exists() or path.read_text() != text:
+            if not is_current(pid):
                 stale.append(str(path.relative_to(ROOT)))
         else:
             OUT.mkdir(parents=True, exist_ok=True)
-            path.write_text(text)
+            path.write_text(render(pid))
             print(f"wrote {path.relative_to(ROOT)}")
     if stale:
         print("Snapshots would change: " + ", ".join(stale))

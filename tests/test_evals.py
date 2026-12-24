@@ -10,10 +10,19 @@ from riskkit.assistant.check import check
 from riskkit.assistant.facts import by_key
 
 
-def test_snapshots_rebuild_byte_for_byte():
-    stale = [p for p in make_snapshots.PORTFOLIOS
-             if (make_snapshots.OUT / f"{p}.json").read_text() != make_snapshots.render(p)]
+def test_snapshots_rebuild_exactly_up_to_cpu_rounding():
+    # GitHub's runners differ from other machines in the 16th digit (summation order
+    # in NumPy/BLAS), so floats are compared at 1e-9; everything else must be equal.
+    stale = [p for p in make_snapshots.PORTFOLIOS if not make_snapshots.is_current(p)]
     assert not stale, f"rerun python evals/make_snapshots.py ({stale})"
+
+
+def test_snapshot_comparison_ignores_rounding_noise_but_not_real_changes():
+    same = make_snapshots.same
+    assert same({"v": [0.7147995125616292, 3, "x"]}, {"v": [0.7147995125616293, 3, "x"]})
+    assert not same({"v": 0.71479951}, {"v": 0.71479952})      # a real change in the 8th digit
+    assert not same({"v": 1}, {"v": 2}) and not same({"a": 1.0}, {"b": 1.0})
+    assert not same({"v": True}, {"v": 1.0}) and not same([1.0], [1.0, 2.0])
 
 
 def test_question_set_is_frozen():

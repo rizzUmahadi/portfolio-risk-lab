@@ -202,7 +202,7 @@ the same way the v2.0 study was pre-registered. Its SHA-256 is pinned in
 
 Three fixed portfolios on synthetic sample data, frozen to
 `evals/portfolios/p1.json`-`p3.json` with a fixed end date and fixed seeds
-(`python evals/make_snapshots.py --check` proves they rebuild byte for byte):
+(`python evals/make_snapshots.py --check` proves they rebuild, up to CPU rounding in the 16th digit):
 
 - **p1** SPY 60 / TLT 40
 - **p2** AAPL 40 / SPY 30 / TLT 30
