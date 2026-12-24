@@ -18,10 +18,13 @@ from riskkit import forecast as fc
 from riskkit import optimize as opt
 from riskkit import regimes as rg
 from riskkit import risk, stress
+from riskkit.assistant.ask import ask_checked
+from riskkit.assistant.backends import ProviderUnavailable, make_client
+from riskkit.assistant.facts import build_facts, risk_payload
 from riskkit.data import RATES_TICKER, clean_prices, get_prices, sector_of
 
 from . import settings
-from .schemas import Limits, OptimizeIn, PortfolioIn, RegimesIn, RiskIn, StressIn
+from .schemas import AskIn, Limits, OptimizeIn, PortfolioIn, RegimesIn, RiskIn, StressIn
 
 HISTORY_START = "2006-01-01"
 MIN_DAYS = 60
@@ -34,6 +37,10 @@ class InputError(ValueError):
 
 class DataUnavailable(RuntimeError):
     """Real market data could not be loaded, or is too old to trust."""
+
+
+class AssistantUnavailable(RuntimeError):
+    """The Claude API can't be reached: no SDK, no credentials, or an API error."""
 
 
 # ------------------------------------------------------------------ data
@@ -135,23 +142,55 @@ def risk_metrics(req: RiskIn) -> dict:
     bench = pf.prices_all.loc[pf.asset_prices.index, pf.benchmark]
     rep = risk.risk_report(pf.asset_prices, pf.weights, bench, pf.value, alpha=1 - req.confidence,
                            horizon_days=req.horizon_days, n_sims=req.n_sims, mc_dist=req.mc_dist)
-    lo, hi = rep["mc_var_ci"]
-    rc = rep["risk_contrib"]
+    return clean({"meta": _meta(pf), **risk_payload(rep, req.confidence, req.horizon_days, req.mc_dist)})
+
+
+# ------------------------------------------------------------------ assistant
+
+_client = None
+
+
+def claude_client():
+    """The model client for RISKKIT_ASK_MODEL, created on first use. For Claude
+    it reads ANTHROPIC_API_KEY (or an `ant auth login` profile) from the
+    server's environment; the key is never stored, logged or returned. For
+    ollama:<name> it talks to a local Ollama server; for gemini-* it reads GEMINI_API_KEY. Tests replace this function."""
+    global _client
+    if _client is None:
+        try:
+            _client = make_client(settings.ask_model(), interactive=True)
+        except ProviderUnavailable as e:
+            raise AssistantUnavailable(str(e)) from e
+        except ImportError as e:
+            raise AssistantUnavailable("The assistant needs the anthropic package: pip install anthropic") from e
+    return _client
+
+
+def ask(req: AskIn) -> dict:
+    """Compute exactly what POST /risk returns, number it as facts, ask Claude,
+    then check every number in the answer with code."""
+    risk_json = risk_metrics(req)
+    facts = build_facts(risk_json, req.portfolio_value, req.benchmark)
+    try:
+        out = ask_checked(req.question, facts, claude_client(), settings.ask_model(), settings.ask_effort())
+    except AssistantUnavailable:
+        raise
+    except ProviderUnavailable as e:
+        raise AssistantUnavailable(str(e)) from e
+    except Exception as e:
+        if type(e).__module__.split(".")[0] in ("anthropic", "openai", "google"):
+            raise AssistantUnavailable(f"Model API error ({type(e).__name__}). Try again later.") from e
+        raise
+    by_id = {f.id: f for f in facts}
     return clean({
-        "meta": _meta(pf),
-        "annual_return": rep["ann_return"], "annual_volatility": rep["ann_vol"],
-        "sharpe_rf0": rep["sharpe"], "beta": rep["beta"],
-        "max_drawdown": rep["drawdown"].max_drawdown,
-        "diversification_ratio": rep["diversification_ratio"],
-        "average_correlation": rep["avg_corr"],
-        "var": {"confidence": req.confidence, "horizon_days": req.horizon_days,
-                "historical": rep["hist_var"], "parametric": rep["param_var"],
-                "monte_carlo": rep["mc_var"], "monte_carlo_ci95": [lo, hi],
-                "monte_carlo_dist": req.mc_dist},
-        "expected_shortfall": {"historical": rep["hist_es"], "parametric": rep["param_es"],
-                               "monte_carlo": rep["mc_es"]},
-        "risk_contributions": rc[["weight", "pct_of_risk"]].rename(
-            columns={"pct_of_risk": "share_of_risk"}),
+        "meta": risk_json["meta"], "question": req.question,
+        "answer": out["answer"], "short_answer": out["short_answer"], "refused": out["refused"],
+        "cited_facts": [{"id": i, "label": by_id[i].label, "shown": by_id[i].shown, "value": by_id[i].value}
+                        for i in out["check"]["cited"] if i in by_id],
+        "check": {k: out["check"][k] for k in ("ok", "supported", "unsupported", "bad_citations",
+                                                "missing_citations")},
+        "flagged": out["flagged"], "warning": out["warning"], "error": out["error"],
+        "attempts": out["attempts"], "model": out["model"], "usage": out["usage"],
     })
 
 

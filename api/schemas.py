@@ -64,6 +64,19 @@ class RiskIn(PortfolioIn):
     mc_dist: Literal["t", "normal", "bootstrap"] = "t"
 
 
+class AskIn(RiskIn):
+    question: str = Field(..., min_length=3, max_length=500,
+                          examples=["Which holding adds the most risk relative to its weight?"])
+
+    @field_validator("question")
+    @classmethod
+    def _strip(cls, v: str) -> str:
+        v = v.strip()
+        if len(v) < 3:
+            raise ValueError("Question is too short.")
+        return v
+
+
 class ViewIn(Strict):
     asset: str
     value: float = Field(..., description="Annual return, e.g. 0.08. For a relative view, the outperformance.")

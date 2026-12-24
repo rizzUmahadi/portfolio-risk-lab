@@ -6,10 +6,18 @@ annotated-doc==0.0.7
     # via fastapi
 annotated-types==0.8.0
     # via pydantic
+anthropic==2.22.0
+    # via
+    #   -r requirements-api.txt
+    #   -r requirements.txt
 anyio==4.16.0
     # via
+    #   anthropic
     #   fastapi
+    #   google-genai
     #   httpx
+    #   httpx2
+    #   openai
     #   starlette
     #   streamlit
 attrs==26.1.0
@@ -27,6 +35,7 @@ certifi==2026.11.20
 cffi==2.1.1
     # via
     #   clarabel
+    #   cryptography
     #   curl-cffi
 charset-normalizer==3.5.3
     # via requests
@@ -38,30 +47,51 @@ click==8.5.1
     #   uvicorn
 cloudpickle==3.1.3
     # via joblib
+cryptography==51.0.1
+    # via google-auth
 curl-cffi==0.17.0
     # via yfinance
 cvxpy==1.9.4
     # via -r requirements.txt
+distro==1.9.0
+    # via google-genai
+docstring-parser==0.18.0
+    # via anthropic
 et-xmlfile==2.0.0
     # via openpyxl
 execnet==2.1.2
     # via pytest-xdist
 fastapi==0.165.0
     # via -r requirements-api.txt
+google-auth==2.63.7
+    # via google-genai
+google-genai==3.12.0
+    # via
+    #   -r requirements-api.txt
+    #   -r requirements.txt
 h11==0.16.0
     # via
     #   httpcore
+    #   httpcore2
     #   uvicorn
 highspy==1.16.1
     # via cvxpy
 httpcore==1.0.9
     # via httpx
+httpcore2==2.18.1
+    # via httpx2
 httpx==0.29.0
     # via -r requirements-api.txt
+httpx2==2.18.1
+    # via
+    #   anthropic
+    #   google-genai
+    #   openai
 idna==3.20
     # via
     #   anyio
     #   httpx
+    #   httpx2
     #   requests
 iniconfig==2.3.1
     # via pytest
@@ -72,6 +102,10 @@ jinja2==3.1.6
     #   altair
     #   osqp
     #   pydeck
+jiter==0.20.1
+    # via
+    #   anthropic
+    #   openai
 joblib==1.6.0
     # via
     #   osqp
@@ -105,10 +139,16 @@ numpy==2.4.6
     #   sparsediffpy
     #   streamlit
     #   yfinance
+openai==3.76.1
+    # via
+    #   -r requirements-api.txt
+    #   -r requirements.txt
 openpyxl==3.1.5
     # via -r requirements.txt
 opentelemetry-api==1.45.3
-    # via fastapi
+    # via
+    #   anthropic
+    #   fastapi
 osqp==1.1.3
     # via cvxpy
 packaging==26.4
@@ -140,10 +180,18 @@ protobuf==7.36.2
     #   yfinance
 pyarrow==26.0.1
     # via streamlit
+pyasn1==0.6.5
+    # via pyasn1-modules
+pyasn1-modules==0.4.2
+    # via google-auth
 pycparser==3.12
     # via cffi
 pydantic==2.14.4
-    # via fastapi
+    # via
+    #   anthropic
+    #   fastapi
+    #   google-genai
+    #   openai
 pydantic-core==2.50.5
     # via pydantic
 pydeck==0.9.3
@@ -170,6 +218,8 @@ referencing==0.37.0
     #   jsonschema-specifications
 requests==2.34.2
     # via
+    #   google-auth
+    #   google-genai
     #   streamlit
     #   yfinance
 rpds-py==2026.9.1
@@ -192,6 +242,11 @@ scs==3.3.2
     # via cvxpy
 setuptools==84.2.1
     # via osqp
+sniffio==1.3.1
+    # via
+    #   anthropic
+    #   google-genai
+    #   openai
 soupsieve==2.10
     # via beautifulsoup4
 sparsediffpy==0.10.0
@@ -202,14 +257,24 @@ starlette==1.10.0
     #   streamlit
 streamlit==1.68.0
     # via -r requirements.txt
+tenacity==9.1.4
+    # via google-genai
 threadpoolctl==3.8.0
     # via scikit-learn
+truststore==0.10.5
+    # via
+    #   httpcore2
+    #   httpx2
 typing-extensions==4.16.0
     # via
     #   altair
+    #   anthropic
     #   anyio
     #   beautifulsoup4
     #   fastapi
+    #   google-genai
+    #   httpx2
+    #   openai
     #   opentelemetry-api
     #   pydantic
     #   pydantic-core
@@ -233,6 +298,7 @@ watchdog==7.1.1
     # via streamlit
 websockets==17.4
     # via
+    #   google-genai
     #   streamlit
     #   yfinance
 yfinance==1.8.0

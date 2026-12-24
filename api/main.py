@@ -20,7 +20,7 @@ from pydantic import BaseModel
 from riskkit import __version__
 
 from . import engine, settings, store
-from .schemas import Limits, OptimizeIn, PortfolioIn, RegimesIn, RiskIn, SavedPortfolioIn, StressIn
+from .schemas import AskIn, Limits, OptimizeIn, PortfolioIn, RegimesIn, RiskIn, SavedPortfolioIn, StressIn
 from .security import COSTS, current_owner, jobs, limiter
 
 app = FastAPI(
@@ -46,13 +46,14 @@ TASKS = {
     "stress": (engine.stress_test, StressIn),
     "forecast": (engine.vol_forecast, PortfolioIn),
     "regimes": (engine.regimes, RegimesIn),
+    "ask": (engine.ask, AskIn),
 }
 
 
 def _http_error(e: Exception) -> HTTPException:
     if isinstance(e, engine.InputError):
         return HTTPException(status_code=422, detail=str(e))
-    if isinstance(e, engine.DataUnavailable):
+    if isinstance(e, (engine.DataUnavailable, engine.AssistantUnavailable)):
         return HTTPException(status_code=503, detail=str(e))
     if isinstance(e, ValueError):        # infeasible constraints and similar
         return HTTPException(status_code=422, detail=str(e))
@@ -99,10 +100,20 @@ async def regimes_endpoint(req: RegimesIn, owner: str = Depends(current_owner)):
     return await _run(owner, "regimes", req)
 
 
+@app.post("/ask", tags=["assistant"],
+          summary="Ask the Lab: a question about the portfolio's risk, answered only from computed numbers")
+async def ask_endpoint(req: AskIn, owner: str = Depends(current_owner)):
+    """Runs the same calculation as POST /risk, turns it into numbered facts,
+    asks Claude to answer citing a fact for every number, then checks each
+    number with code. If a figure can't be verified the answer comes back with
+    flagged=true and a warning. Needs ANTHROPIC_API_KEY on the server."""
+    return await _run(owner, "ask", req)
+
+
 # ---------------------------------------------------------------- background jobs
 
 class JobIn(BaseModel):
-    kind: Literal["risk", "optimize", "stress", "forecast", "regimes"]
+    kind: Literal["risk", "optimize", "stress", "forecast", "regimes", "ask"]
     request: dict
 
 

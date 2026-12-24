@@ -1,0 +1,9 @@
+Files changed since portfolio-risk-v2.3-changes.zip. Copy them over your repo folder; nothing is deleted.
+
+M	CHANGELOG.md
+M	api/engine.py
+M	riskkit/assistant/ask.py
+M	riskkit/assistant/backends.py
+M	tests/test_app.py
+M	tests/test_assistant_gemini.py
+M	views/ask_tab.py

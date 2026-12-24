@@ -1,0 +1,68 @@
+{
+ "id": "p2",
+ "name": "Apple / S&P 500 / Treasuries",
+ "portfolio": {
+  "confidence": 0.95,
+  "horizon_days": 1,
+  "n_sims": 10000,
+  "mc_dist": "t",
+  "benchmark": "SPY",
+  "portfolio_value": 100000,
+  "holdings": {
+   "AAPL": 40,
+   "SPY": 30,
+   "TLT": 30
+  }
+ },
+ "risk": {
+  "meta": {
+   "source": "sample",
+   "start": "2021-12-15",
+   "end": "2026-12-15",
+   "days": 1305,
+   "weights": {
+    "AAPL": 0.4,
+    "SPY": 0.3,
+    "TLT": 0.3
+   }
+  },
+  "annual_return": 0.19716519876965188,
+  "annual_volatility": 0.18371328258473785,
+  "sharpe_rf0": 1.0716007712859548,
+  "beta": 0.8303134793982503,
+  "max_drawdown": -0.27698098835494267,
+  "diversification_ratio": 1.2447077411157215,
+  "average_correlation": 0.29974089059048187,
+  "var": {
+   "confidence": 0.95,
+   "horizon_days": 1,
+   "historical": 0.01771663039307024,
+   "parametric": 0.018254423236091003,
+   "monte_carlo": 0.017455301288466167,
+   "monte_carlo_ci95": [
+    0.01653613926665766,
+    0.018374463310274675
+   ],
+   "monte_carlo_dist": "t"
+  },
+  "expected_shortfall": {
+   "historical": 0.023192758206076275,
+   "parametric": 0.023090244438501106,
+   "monte_carlo": 0.025347113036219646
+  },
+  "risk_contributions": {
+   "AAPL": {
+    "weight": 0.4,
+    "share_of_risk": 0.6827140735174105
+   },
+   "SPY": {
+    "weight": 0.3,
+    "share_of_risk": 0.24054648063409392
+   },
+   "TLT": {
+    "weight": 0.3,
+    "share_of_risk": 0.07673944584849547
+   }
+  }
+ }
+}

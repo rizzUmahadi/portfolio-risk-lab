@@ -1,5 +1,18 @@
 # Changelog
 
+## 2.3.0 (2026-12-17): Ask the Lab assistant and its eval
+
+- **Ask the Lab**: a Claude-powered assistant that answers only from numbers the app has already calculated. `riskkit/assistant/` turns the risk results into numbered facts, asks Claude (default Claude Haiku 5.5) to cite a fact ID after every number, and checks every number with code. Anything it can't verify is retried once with the checker's findings, then shown with a warning, never hidden.
+- **`POST /ask`** uses the existing API keys, ownership, rate limits (8 units per call) and job pool; also available as a background job. Claude API errors return 503. Settings: `RISKKIT_ASK_MODEL`, `RISKKIT_ASK_EFFORT`; the key comes from `ANTHROPIC_API_KEY` (or `ant auth login`) and is never stored.
+- **Ask the Lab tab** in the Streamlit app. Left out of the in-browser build (`docs/app`) because a browser can't keep an API key secret; a test checks it.
+- **Eval set** (`evals/`): 50 frozen questions (20 lookups, 12 comparisons, 8 explanations, 10 traps) on three portfolios frozen to JSON. `python evals/run_eval.py` reports answer accuracy, citation precision and recall, hallucination rate, trap handling and over-refusal, saves the raw answers, a failures file and a chart; `--ablation` compares a plain prompt (A), the cited prompt (B) and cited plus checker (C). Results are pending the first run with an API key; see `docs/ASSISTANT.md`.
+- **Free local option**: any model written as `ollama:<name>` (for example `ollama:llama3.1:8b`) runs through a local Ollama server with no API key, in the eval runner, `POST /ask` (`RISKKIT_ASK_MODEL`) and the Ask tab. Claude stays the default.
+- **Google Gemini option**: model names starting with `gemini-` (for example `gemini-3.8-flash`, which has a free tier) use the official `google-genai` SDK with `GEMINI_API_KEY`. Rate-limit errors are retried; if the quota runs out the eval saves partial results marked incomplete. New `--sleep` flag paces calls.
+- **Visitors bring their own AI**: the Ask tab lets a visitor choose Claude, Gemini or OpenAI (`openai:<model>`, Responses API, `store=False`), type a model name and paste their own key. The key lives only in that browser session, is never cached, saved, logged or put in a URL, is scrubbed from error messages, and can be forgotten with one click. `RISKKIT_PUBLIC=1` hides the server's own models and keys for a public deployment. The model SDKs are now in `requirements.txt` so Streamlit Community Cloud installs them.
+- **Fix: the Ask tab could sit on "Asking the AI…" for minutes.** On a rate-limit error, the Gemini SDK's own hidden retries (5 attempts, up to 60 s apart) stacked on top of ours. Clients used while a person waits (the Ask tab and `POST /ask`) now have a 40-second timeout and no retries, and show a clear error (quota, unknown model, timeout) instead. The eval runner keeps the patient settings. The default Gemini model is now `gemini-3.8-flash`, a free-tier model aimed at high volume.
+- `api.engine.risk_metrics` now builds its response with the shared `risk_payload()`; the output is unchanged (the golden API tests pass untouched).
+- `anthropic` added to `requirements-api.txt` and the lock file. Tests never call Claude: they use a fake client.
+
 ## 2.2.0 (2026-12-17): faster CI
 
 - CI installs dependencies with uv from a wheel cache saved in the GitHub Actions cache (keyed on the requirements files and Python version), instead of pip.

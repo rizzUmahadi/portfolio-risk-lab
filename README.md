@@ -33,7 +33,7 @@ Run the tests:
 
 ```bash
 pip install arch hmmlearn   # optional: reference libraries the tests compare against
-pytest -q -n auto   # ~390 tests in parallel (pytest-xdist); plain `pytest -q` runs them one by one.
+pytest -q -n auto   # ~475 tests in parallel (pytest-xdist); plain `pytest -q` runs them one by one.
                     # Closed-form and reference checks, leakage tests, property tests,
                     # a golden-value regression test, API tests, app smoke tests
 ruff check .        # lint (also runs in GitHub Actions on every push)
@@ -50,7 +50,7 @@ curl -X POST localhost:8000/risk -H 'content-type: application/json' -H "X-API-K
      -d '{"holdings": {"SPY": 60, "TLT": 40}, "confidence": 0.99}'
 ```
 
-Endpoints: `/risk`, `/optimize`, `/stress`, `/forecast/volatility`, `/regimes`; `/jobs` runs any of them in the background (poll `/jobs/{id}`); and for monitoring `/portfolios` (save a portfolio with risk limits), `/portfolios/{id}/check`, `/portfolios/{id}/history` and `/audit`.
+Endpoints: `/risk`, `/optimize`, `/stress`, `/forecast/volatility`, `/regimes`, `/ask` (see below); `/jobs` runs any of them in the background (poll `/jobs/{id}`); and for monitoring `/portfolios` (save a portfolio with risk limits), `/portfolios/{id}/check`, `/portfolios/{id}/history` and `/audit`.
 
 How the API stays trustworthy:
 
@@ -65,6 +65,27 @@ Everything in one command:
 ```bash
 docker compose up        # app on :8501, API on :8000, daily limit checks in the monitor container
 ```
+
+## Ask the Lab: an assistant that can't make up numbers
+
+The **Ask the Lab** tab (and `POST /ask`) answers questions about the portfolio using only the numbers the app has
+already calculated. Claude must cite a fact ID after every figure, then plain code checks each number against the
+fact it cites; anything it can't verify is shown with a warning. **Claude writes, code verifies.**
+
+A frozen 50-question eval set (lookups, comparisons, explanations and trap questions it must refuse) measures answer
+accuracy, citation precision and recall, hallucination rate and trap handling, and an ablation compares a plain
+prompt, the cited prompt and the cited prompt plus the checker. Design, metrics and limits: **[docs/ASSISTANT.md](docs/ASSISTANT.md)**.
+
+```bash
+pip install -r requirements-api.txt && ant auth login     # or set ANTHROPIC_API_KEY (never commit it)
+python evals/run_eval.py --ablation                       # about 450 calls on Claude Haiku 5.5
+python evals/run_eval.py --ablation --models ollama:llama3.1:8b   # free: a local model via Ollama, no key
+python evals/run_eval.py --ablation --models gemini-3.8-flash --repeats 1 --sleep 5   # Gemini free tier (GEMINI_API_KEY)
+```
+
+Visitors can pick **Claude, Gemini or OpenAI** and paste their own API key (kept in their session only, never saved),
+so a public copy costs the owner nothing; set `RISKKIT_PUBLIC=1` there. Tests never call a real model (they use fake
+clients), and the in-browser GitHub Pages demo has no Ask tab yet (see docs/ASSISTANT.md for hosting options).
 
 ## Research: does any of this help?
 
@@ -109,6 +130,7 @@ views/
   optimizer_tab.py     optimizer, rebalancer, backtest
   stress_tab.py        historical and custom stress tests
   forecast_tab.py      volatility forecasts and market regimes
+  ask_tab.py           Ask the Lab (not in the browser build)
   cache.py, export.py  cached calculations, Excel report
 riskkit/               the maths: no Streamlit imports, fully unit tested
   data.py              yfinance download, disk cache, offline synthetic data
@@ -125,7 +147,10 @@ riskkit/               the maths: no Streamlit imports, fully unit tested
   stress.py            historical crisis replay, factor betas, custom shock scenarios
   insights.py          rule-based plain-English takeaways
   report.py            Excel export
+  assistant/           Ask the Lab: facts.py (numbered fact sheet), ask.py (prompt + Claude call),
+                       check.py (code-based number checker)
 .github/workflows/     CI: lint + parallel tests on Python 3.10, 3.11, 3.13 (pinned and latest deps), uv cache; see docs/CI.md
+evals/                 frozen 50-question assistant eval: questions.jsonl, portfolios/, run_eval.py
 research/              pre-registered allocation study (study.py, run.py, supplementary.py, results/)
 tests/                 pytest suite; fixtures/ holds a frozen price file and golden values
 requirements-lock.txt  exact versions the test suite was verified with
@@ -178,9 +203,10 @@ _Screenshots use the built-in synthetic data mode._
 
 `docs/app/` runs this same Streamlit app entirely in the visitor's browser with
 [stlite](https://github.com/whitphx/stlite) (Streamlit on Pyodide/WebAssembly), so GitHub Pages can host it
-with no server. Two things differ from the desktop app, both switched on by `RISKKIT_WEB=1`:
+with no server. Three things differ from the desktop app, both switched on by `RISKKIT_WEB=1`:
 
 - **Synthetic prices only.** Browsers can't call Yahoo Finance directly.
+- **No Ask the Lab tab.** It needs a secret Claude API key, which a browser can't keep.
 - **SciPy instead of cvxpy.** cvxpy has no WebAssembly build, so the optimizers fall back to SciPy
   (HiGHS for the linear programmes, SLSQP for the quadratic ones). `tests/test_web_build.py` checks that
   both backends give the same weights to within 1e-4. Set `RISKKIT_SOLVER=scipy` to use it locally.
@@ -194,4 +220,5 @@ GitHub Pages only serves `docs/`, so the app's sources are copied to `docs/app/s
 - "The unconstrained optimizer put 100% in one stock, so I added caps and shrinkage." Real portfolios have mandates.
 - "Max Sharpe promised a Sharpe of 2 on its training data and delivered far less on the next months." That gap is how to spot estimation error and an overfit backtest.
 - "I backtested my VaR model with the Kupiec test, and the breach count matched the confidence level." This shows you validate models instead of just trusting them.
+- "Language models are bad at numbers, so I didn't trust the model to check itself. Claude cites a fact ID for every number, then plain code checks each one." See docs/ASSISTANT.md for the measured effect.
 - "In 2022, stocks and bonds fell together." Models fitted to calm periods miss this. Historical stress tests catch it.

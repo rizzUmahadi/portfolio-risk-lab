@@ -37,7 +37,8 @@ def current_owner(request: Request, x_api_key: str | None = Header(None)) -> str
 # ------------------------------------------------------------ rate limits
 
 # Cost of one call, in units of the per-minute budget. Model fitting costs more.
-COSTS = {"risk": 2, "optimize": 3, "stress": 2, "forecast": 6, "regimes": 6, "check": 6, "crud": 1}
+COSTS = {"risk": 2, "optimize": 3, "stress": 2, "forecast": 6, "regimes": 6, "check": 6, "crud": 1,
+         "ask": 8}   # a paid Claude call: pricier than /forecast
 
 
 @dataclass

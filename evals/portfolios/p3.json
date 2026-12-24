@@ -1,0 +1,92 @@
+{
+ "id": "p3",
+ "name": "Diversified ETFs",
+ "portfolio": {
+  "confidence": 0.95,
+  "horizon_days": 1,
+  "n_sims": 10000,
+  "mc_dist": "t",
+  "benchmark": "SPY",
+  "portfolio_value": 100000,
+  "holdings": {
+   "SPY": 30,
+   "EFA": 15,
+   "EEM": 10,
+   "IEF": 20,
+   "TLT": 10,
+   "GLD": 10,
+   "VNQ": 5
+  }
+ },
+ "risk": {
+  "meta": {
+   "source": "sample",
+   "start": "2021-12-15",
+   "end": "2026-12-15",
+   "days": 1305,
+   "weights": {
+    "SPY": 0.3,
+    "EFA": 0.15,
+    "EEM": 0.1,
+    "IEF": 0.2,
+    "TLT": 0.1,
+    "GLD": 0.1,
+    "VNQ": 0.05
+   }
+  },
+  "annual_return": 0.09175996344287007,
+  "annual_volatility": 0.11974523810018202,
+  "sharpe_rf0": 0.7930918277295018,
+  "beta": 0.6317179205750701,
+  "max_drawdown": -0.184330316160907,
+  "diversification_ratio": 1.3020971738128448,
+  "average_correlation": 0.39082093642367305,
+  "var": {
+   "confidence": 0.95,
+   "horizon_days": 1,
+   "historical": 0.011928711945748667,
+   "parametric": 0.012030666275742459,
+   "monte_carlo": 0.011302894173702909,
+   "monte_carlo_ci95": [
+    0.011004895540632513,
+    0.011600892806773304
+   ],
+   "monte_carlo_dist": "t"
+  },
+  "expected_shortfall": {
+   "historical": 0.015397323356899358,
+   "parametric": 0.015182678765777915,
+   "monte_carlo": 0.01680342684630225
+  },
+  "risk_contributions": {
+   "SPY": {
+    "weight": 0.3,
+    "share_of_risk": 0.4307692823247105
+   },
+   "EFA": {
+    "weight": 0.15,
+    "share_of_risk": 0.21608501183168796
+   },
+   "EEM": {
+    "weight": 0.1,
+    "share_of_risk": 0.14432028457693236
+   },
+   "IEF": {
+    "weight": 0.2,
+    "share_of_risk": 0.04486127797451389
+   },
+   "TLT": {
+    "weight": 0.1,
+    "share_of_risk": 0.03997962303228384
+   },
+   "GLD": {
+    "weight": 0.1,
+    "share_of_risk": 0.04767965977984295
+   },
+   "VNQ": {
+    "weight": 0.05,
+    "share_of_risk": 0.0763048604800286
+   }
+  }
+ }
+}

@@ -59,10 +59,15 @@ if len(ctx.asset_prices) < 0.9 * requested_days:
         "Every statistic uses the same days so they stay consistent. Remove that holding or shorten "
         "the history window to compare like with like.", icon="⚠️")
 
-tab_risk, tab_opt, tab_stress, tab_fc, tab_res, tab_about = st.tabs([
-    ":material/monitoring: Risk dashboard", ":material/tune: Optimizer & rebalancer",
-    ":material/thunderstorm: Stress tests", ":material/insights: Forecasts & regimes",
-    ":material/science: Research", ":material/menu_book: Methodology"])
+# The Ask tab calls the Claude API with a secret key, so the in-browser build
+# (docs/app, RISKKIT_WEB=1) leaves it out: a browser can't keep a key secret.
+labels = [":material/monitoring: Risk dashboard", ":material/tune: Optimizer & rebalancer",
+          ":material/thunderstorm: Stress tests", ":material/insights: Forecasts & regimes",
+          ":material/science: Research"]
+if not sidebar.WEB_DEMO:
+    labels.append(":material/forum: Ask the Lab")
+tabs = st.tabs([*labels, ":material/menu_book: Methodology"])
+tab_risk, tab_opt, tab_stress, tab_fc, tab_res, tab_about = *tabs[:5], tabs[-1]
 with tab_risk:
     risk_out = risk_tab.render(ctx)
 with tab_opt:
@@ -73,6 +78,10 @@ with tab_fc:
     fc_out = forecast_tab.render(ctx)
 with tab_res:
     research_tab.render()
+if not sidebar.WEB_DEMO:
+    with tabs[5]:
+        from views import ask_tab  # imported here so the web build never loads it
+        ask_tab.render(ctx)
 with tab_about:
     st.markdown((Path(__file__).parent / "docs" / "METHOD.md").read_text(encoding="utf-8"))
 

@@ -369,3 +369,86 @@ def test_v14_database_is_migrated(tmp_path, monkeypatch):
     assert [r["name"] for r in rows] == ["old"]
     store.record_check(rows[0]["id"], {"status": "ok", "breaches": 0})
     assert store.history(rows[0]["id"])[0]["status"] == "ok"
+
+
+# ------------------------------------------------------------------ POST /ask (fake Claude client)
+
+ASK = {**BASE, "question": "What is the 1-day 95% historical VaR?"}
+
+
+@pytest.fixture
+def fake_claude(monkeypatch):
+    from tests.assistant_fakes import FakeClient, reply
+
+    def answer(system, user):
+        # quote the VaR fact exactly as the fact sheet shows it
+        line = next(ln for ln in user.splitlines() if "historical VaR (Value at Risk)" in ln)
+        fid, shown = line.split(":")[0], line.split(" = ")[1]
+        return reply(f"The 1-day 95% historical VaR is {shown} [{fid}].", [fid])
+
+    client = FakeClient(answer)
+    monkeypatch.setattr(engine, "claude_client", lambda: client)
+    return client
+
+
+def test_ask_needs_a_key(client, fake_claude):
+    assert client.post("/ask", json=ASK).status_code == 401
+    assert fake_claude.calls == []
+
+
+def test_ask_answers_with_cited_facts_and_check(client, alice, fake_claude):
+    r = client.post("/ask", json=ASK, headers=alice)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["check"]["ok"] and not body["flagged"] and body["warning"] is None
+    [fact] = body["cited_facts"]
+    risk_body = client.post("/risk", json=BASE, headers=alice).json()
+    assert fact["value"] == risk_body["var"]["historical"]
+    assert body["model"] == "claude-haiku-5-5" and body["attempts"] == 1
+    assert body["meta"]["demo"] is True
+
+
+def test_ask_flags_an_unsupported_number(client, alice, monkeypatch):
+    from tests.assistant_fakes import FakeClient, reply
+    monkeypatch.setattr(engine, "claude_client",
+                        lambda: FakeClient([reply("The VaR is 4.44% [F10].", ["F10"])]))
+    body = client.post("/ask", json=ASK, headers=alice).json()
+    assert body["flagged"] and body["attempts"] == 2
+    assert "4.44%" in body["warning"] and body["check"]["unsupported"]
+
+
+def test_ask_costs_more_than_forecast():
+    from api.security import COSTS
+    assert COSTS["ask"] == 8 > COSTS["forecast"]
+
+
+def test_ask_is_rate_limited(client, alice, fake_claude, monkeypatch):
+    monkeypatch.setenv("RISKKIT_RATE_PER_MINUTE", "10")
+    limiter.reset()
+    assert client.post("/ask", json=ASK, headers=alice).status_code == 200
+    assert client.post("/ask", json=ASK, headers=alice).status_code == 429
+
+
+def test_ask_validates_the_question(client, alice, fake_claude):
+    assert client.post("/ask", json={**BASE, "question": " "}, headers=alice).status_code == 422
+    assert client.post("/ask", json={**BASE, "question": "x" * 501}, headers=alice).status_code == 422
+    assert client.post("/ask", json=BASE, headers=alice).status_code == 422
+
+
+def test_ask_reports_claude_outage_as_503(client, alice, monkeypatch):
+    def down():
+        raise engine.AssistantUnavailable("no key")
+    monkeypatch.setattr(engine, "claude_client", down)
+    r = client.post("/ask", json=ASK, headers=alice)
+    assert r.status_code == 503 and "no key" in r.json()["detail"]
+
+
+def test_ask_runs_as_a_background_job(client, alice, fake_claude):
+    import time
+    jid = client.post("/jobs", json={"kind": "ask", "request": ASK}, headers=alice).json()["id"]
+    for _ in range(100):
+        j = client.get(f"/jobs/{jid}", headers=alice).json()
+        if j["status"] in ("done", "failed"):
+            break
+        time.sleep(0.05)
+    assert j["status"] == "done" and j["result"]["check"]["ok"]
