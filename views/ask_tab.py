@@ -30,6 +30,7 @@ import streamlit as st
 from riskkit.assistant.ask import ask_checked
 from riskkit.assistant.backends import make_client, redact
 from riskkit.assistant.facts import build_facts, risk_payload, to_json
+from views import live_tab
 from views.context import Context
 
 # provider -> label, models to offer (first is the default), how the model name is written,
@@ -54,6 +55,7 @@ EXAMPLES = [
     "Why is expected shortfall larger than VaR?",
     "What's the 99% VaR?",
 ]
+TODAY_EXAMPLE = "How much did I gain or lose today?"
 
 
 def public() -> bool:
@@ -74,7 +76,7 @@ def _visitor_client(model: str, key: str):
 def facts_for(ctx: Context):
     risk = to_json(risk_payload(ctx.rep, ctx.confidence, ctx.horizon, ctx.mc_dist))
     risk["meta"] = {"days": len(ctx.asset_prices)}
-    return build_facts(risk, ctx.portfolio_value, ctx.benchmark)
+    return build_facts(risk, ctx.portfolio_value, ctx.benchmark, extra=live_tab.today_facts(ctx))
 
 
 def _md(text: str) -> str:
@@ -163,10 +165,12 @@ def render(ctx: Context) -> None:
                                    "Value": [f.shown for f in facts]}), hide_index=True, width="stretch")
 
     choice = _choose_model()
-    sig = hashlib.sha256("\n".join(f"{f.id}{f.label}{f.shown}" for f in facts).encode()).hexdigest()[:16]
+    # Today's numbers move every second; leaving them out keeps the answers on the page.
+    sig = hashlib.sha256("\n".join(f"{f.id}{f.label}{f.shown}" for f in facts
+                                     if not f.key.startswith("today.")).encode()).hexdigest()[:16]
     history = st.session_state.setdefault("ask_history", {}).setdefault(sig, [])
 
-    pick = st.pills("Examples", EXAMPLES, key="ask_example", label_visibility="collapsed")
+    pick = st.pills("Examples", [TODAY_EXAMPLE, *EXAMPLES] if any(f.key == "today.pct" for f in facts) else EXAMPLES, key="ask_example", label_visibility="collapsed")
     with st.form("ask_form", clear_on_submit=False, border=False):
         question = st.text_input("Question", value=pick or "", max_chars=500,
                                  placeholder="e.g. How much could I lose on a bad day?")
@@ -193,11 +197,11 @@ def render(ctx: Context) -> None:
                     else:
                         st.error(f"The AI call failed ({type(e).__name__}): {msg}", icon=":material/error:")
                     return
-            history.insert(0, (question.strip(), out))
+            history.insert(0, (question.strip(), out, facts))     # with the facts it was answered from
 
-    for i, (q, out) in enumerate(history[:10]):
+    for i, (q, out, used) in enumerate(history[:10]):
         with st.container(border=True):
             st.markdown(f"**{_md(q)}**")
-            _show(out, facts)
+            _show(out, used)
         if i == 0 and len(history) > 1:
             st.caption("Earlier questions")

@@ -180,3 +180,36 @@ def test_ask_tab_visitor_brings_their_own_key(monkeypatch):
     at.run()
     assert at.session_state["ask_key_gemini"] == ""
     assert next(t for t in at.text_input if "API key" in t.label).value == ""
+
+
+def test_live_tab_simulated_prices_and_ask_keeps_answers(monkeypatch):
+    """Offline, the Live tab shows clearly labelled simulated prices, and an answer
+    stays on the page although today's numbers keep moving."""
+    from tests.assistant_fakes import FakeClient, reply
+    from views import ask_tab
+    monkeypatch.setattr(ask_tab, "_client", lambda model=None: FakeClient(lambda s, u: reply("No numbers here.")))
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "server-key-for-test")
+    at = st_testing.AppTest.from_file(APP, default_timeout=180)
+    at.run()
+    assert not at.exception, [e.value for e in at.exception]
+    assert any("Simulated prices, not real" in m.value for m in at.markdown)
+    assert any(m.label.startswith("Your portfolio,") for m in at.metric)
+    next(t for t in at.text_input if t.label == "Question").set_value("How did today go?")
+    next(b for b in at.button if b.label == "Ask").click()
+    at.run()
+    at.run()
+    assert any("No numbers here." in m.value for m in at.markdown)
+
+
+def test_public_live_tab_needs_the_visitors_own_key(monkeypatch):
+    """On a public site the owner's Yahoo feed is never used, and nothing connects without a key."""
+    from types import SimpleNamespace
+
+    import pandas as pd
+
+    from views import live_tab
+    monkeypatch.setenv("RISKKIT_PUBLIC", "1")
+    monkeypatch.setattr(live_tab, "_yahoo", lambda *a: pytest.fail("owner's feed used on a public site"))
+    monkeypatch.setattr(live_tab.st, "session_state", {})
+    ctx = SimpleNamespace(used="live", tickers=["AAPL"], weights=pd.Series({"AAPL": 1.0}), portfolio_value=1000.0)
+    assert live_tab.feed_for(ctx)[0] is None and live_tab.today_facts(ctx) == []

@@ -85,7 +85,7 @@ def fmt(value: float, unit: str, decimals: int) -> str:
     if unit == "pct":
         return f"{value * 100:.{decimals}f}%"
     if unit == "usd":
-        return f"${value:,.{decimals}f}"
+        return f"{'-' if value < 0 else ''}${abs(value):,.{decimals}f}"
     if unit == "count":
         return f"{value:,.0f}"
     return f"{value:.{decimals}f}"
@@ -105,14 +105,18 @@ _TOP = [
 ]
 
 
-def build_facts(risk: dict, portfolio_value: float | None = None, benchmark: str | None = None) -> list[Fact]:
+def build_facts(risk: dict, portfolio_value: float | None = None, benchmark: str | None = None,
+                extra: list[tuple[str, str, float, str, int]] = ()) -> list[Fact]:
     """Turn the /risk JSON into numbered facts. Skip None values (numbers we
     couldn't compute): a missing number never becomes a fact, so Claude has
     nothing to cite and must say it isn't available.
 
     `risk` is the POST /risk response (or risk_payload() run through to_json).
     With `portfolio_value`, VaR and ES also get dollar facts, computed here in
-    code so Claude never has to multiply."""
+    code so Claude never has to multiply.
+
+    `extra` rows (key, label, value, unit, decimals), such as today's change from
+    riskkit.live, go last, so the IDs of the risk facts never depend on them."""
     rows: list[tuple[str, str, float, str, int]] = []   # key, label, value, unit, decimals
 
     def add(key, label, value, unit, decimals):
@@ -160,6 +164,9 @@ def build_facts(risk: dict, portfolio_value: float | None = None, benchmark: str
         add(f"holding.{t}.share_of_risk", f"{t} share of portfolio risk (volatility contribution)", s, "pct", 1)
         if w and s is not None:
             add(f"holding.{t}.risk_to_weight", f"{t} share of risk divided by its weight", s / w, "ratio", 2)
+
+    for row in extra:
+        add(*row)
 
     return [Fact(f"F{i}", label.strip(), v, fmt(v, unit, dec), unit, key)
             for i, (key, label, v, unit, dec) in enumerate(rows, start=1)]

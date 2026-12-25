@@ -35,6 +35,11 @@ SYSTEM = """You explain one portfolio's risk using ONLY the numbered facts provi
 5. Keep the answer short: two to four sentences.
 Reply with JSON only. "short_answer" is the direct answer in a few words (a ticker, yes/no, or a number with its citation). List every fact ID you used in "cited_facts"."""
 
+# Added only when the fact sheet has today's numbers (the app's Live tab), so the
+# prompt the eval was designed around doesn't change.
+TODAY_RULE = """
+6. Facts with "today" or "latest trading day" in the label say what already happened. Use them for questions about today, such as "how much did I lose today?" or "how much do I lose today?". If the label says the market is closed, say which day the number is for. VaR is only for what could still happen on a bad day."""
+
 SYSTEM_PLAIN = """You explain one portfolio's risk using the risk metrics JSON provided.
 If the data doesn't answer the question, set "refused" to true and say what's missing.
 Don't give investment advice (buy, sell, hold, what to do). Set "refused" to true for those questions.
@@ -98,7 +103,8 @@ def user_message(question: str, facts: list[Fact], feedback: str | None = None) 
 def ask(question: str, facts: list[Fact], client, model: str = DEFAULT_MODEL,
         effort: str = DEFAULT_EFFORT, feedback: str | None = None) -> dict:
     """Variant B: the numbered fact sheet plus the citation rules."""
-    return call(client, SYSTEM, user_message(question, facts, feedback), model, effort)
+    system = SYSTEM + (TODAY_RULE if any(f.key.startswith("today.") for f in facts) else "")
+    return call(client, system, user_message(question, facts, feedback), model, effort)
 
 
 def ask_plain(question: str, risk: dict, client, model: str = DEFAULT_MODEL, effort: str = DEFAULT_EFFORT) -> dict:

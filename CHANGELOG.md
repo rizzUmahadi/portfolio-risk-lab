@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.4.0 (2026-12-24): live prices
+
+- **Live tab**: today's gain or loss in dollars and percent, live prices for each holding, 15 world markets and headlines. The page redraws every second; every price shows its age, and the page says when the US market is closed. After-hours prices are shown separately and never counted in today's change.
+- **Two sources** (`riskkit/live.py`): Yahoo Finance's stream on your own computer (no key, personal use only), and on a public deployment (`RISKKIT_PUBLIC=1`) each visitor's own free Finnhub key, kept in that visitor's session only. If the stream drops, prices are polled instead and the page says so. Background threads stop 90 seconds after the last reader leaves.
+- **Ask the Lab knows about today**: the same numbers join the fact sheet, so "How much did I lose today?" gets a checked answer. The three frozen eval fact sheets and the eval prompt are unchanged.
+- The Live tab is left out of the in-browser build (`docs/app`), which has no streaming sockets. `yfinance>=1.0` and `websockets` are now explicit requirements.
+
 ## 2.3.0 (2026-12-17): Ask the Lab assistant and its eval
 
 - **Ask the Lab**: a Claude-powered assistant that answers only from numbers the app has already calculated. `riskkit/assistant/` turns the risk results into numbered facts, asks Claude (default Claude Haiku 5.5) to cite a fact ID after every number, and checks every number with code. Anything it can't verify is retried once with the checker's findings, then shown with a warning, never hidden.

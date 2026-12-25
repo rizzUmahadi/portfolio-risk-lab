@@ -11,7 +11,7 @@ docs/app/files.json, which docs/app/index.html loads at start-up.
 Differences from the desktop app, set by RISKKIT_WEB=1 in index.html:
 - prices are synthetic (browsers can't call Yahoo Finance directly);
 - optimizers use SciPy instead of cvxpy, which has no Pyodide build;
-- there is no Ask tab (it needs a secret Claude API key).
+- there is no Ask tab (it needs a secret Claude API key) and no Live tab (no streaming sockets).
 """
 
 from __future__ import annotations
@@ -28,12 +28,13 @@ SRC = OUT / "src"
 
 # The Ask tab needs a secret API key, which a browser can't keep. riskkit/assistant
 # is a subpackage and is not copied either (only top-level riskkit/*.py are).
-WEB_EXCLUDED = {"ask_tab.py"}
+# The Live tab needs streaming sockets and threads, which Pyodide doesn't have.
+WEB_EXCLUDED = {"ask_tab.py", "live_tab.py", "live.py"}
 
 SOURCES = (
     ["app.py", "ui.py", "docs/METHOD.md"]
     + [f"views/{p.name}" for p in sorted((ROOT / "views").glob("*.py")) if p.name not in WEB_EXCLUDED]
-    + [f"riskkit/{p.name}" for p in sorted((ROOT / "riskkit").glob("*.py"))]
+    + [f"riskkit/{p.name}" for p in sorted((ROOT / "riskkit").glob("*.py")) if p.name not in WEB_EXCLUDED]
     + [f"research/results/live/{n}" for n in
        ("meta.json", "summary.csv", "tests.csv", "crises.csv", "equity.csv", "exposure.csv")]
 )
