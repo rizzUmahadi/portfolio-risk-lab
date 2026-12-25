@@ -66,6 +66,15 @@ Everything in one command:
 docker compose up        # app on :8501, API on :8000, daily limit checks in the monitor container
 ```
 
+## Live tab
+
+Today's gain or loss, live prices for your holdings, world markets and headlines, redrawn every second. A price
+changes when a trade arrives, so each one shows its age, and the page says when the market is closed.
+
+- **On your own computer** it uses Yahoo Finance's stream: no key, unofficial, personal use only.
+- **On a public site** (`RISKKIT_PUBLIC=1`) each visitor pastes their own free [Finnhub](https://finnhub.io) key,
+  because free market data is licensed to one person. The free plan has no index levels, so index ETFs stand in.
+
 ## Ask the Lab: an assistant that can't make up numbers
 
 The **Ask the Lab** tab (and `POST /ask`) answers questions about the portfolio using only the numbers the app has
@@ -130,6 +139,7 @@ views/
   optimizer_tab.py     optimizer, rebalancer, backtest
   stress_tab.py        historical and custom stress tests
   forecast_tab.py      volatility forecasts and market regimes
+  live_tab.py          live prices, today's change, headlines (not in the browser build)
   ask_tab.py           Ask the Lab (not in the browser build)
   cache.py, export.py  cached calculations, Excel report
 riskkit/               the maths: no Streamlit imports, fully unit tested
@@ -145,6 +155,7 @@ riskkit/               the maths: no Streamlit imports, fully unit tested
   regimes.py           hidden Markov model regimes (filtered, smoothed, walk-forward)
   backtest.py          walk-forward backtest with drift and transaction costs
   stress.py            historical crisis replay, factor betas, custom shock scenarios
+  live.py              live price feeds (Yahoo, Finnhub, simulated) and today's gain or loss
   insights.py          rule-based plain-English takeaways
   report.py            Excel export
   assistant/           Ask the Lab: facts.py (numbered fact sheet), ask.py (prompt + Claude call),
@@ -203,10 +214,11 @@ _Screenshots use the built-in synthetic data mode._
 
 `docs/app/` runs this same Streamlit app entirely in the visitor's browser with
 [stlite](https://github.com/whitphx/stlite) (Streamlit on Pyodide/WebAssembly), so GitHub Pages can host it
-with no server. Three things differ from the desktop app, both switched on by `RISKKIT_WEB=1`:
+with no server. Four things differ from the desktop app, all switched on by `RISKKIT_WEB=1`:
 
 - **Synthetic prices only.** Browsers can't call Yahoo Finance directly.
 - **No Ask the Lab tab.** It needs a secret Claude API key, which a browser can't keep.
+- **No Live tab.** It needs streaming sockets from Python, which the browser build doesn't have.
 - **SciPy instead of cvxpy.** cvxpy has no WebAssembly build, so the optimizers fall back to SciPy
   (HiGHS for the linear programmes, SLSQP for the quadratic ones). `tests/test_web_build.py` checks that
   both backends give the same weights to within 1e-4. Set `RISKKIT_SOLVER=scipy` to use it locally.
