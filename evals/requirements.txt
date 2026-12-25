@@ -1,0 +1,2 @@
+# Extra package for the eval chart (evals/run_eval.py). Not needed by the app or CI.
+matplotlib>=3.8

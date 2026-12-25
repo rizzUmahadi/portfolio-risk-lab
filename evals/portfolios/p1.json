@@ -1,0 +1,62 @@
+{
+ "id": "p1",
+ "name": "Classic stocks and bonds",
+ "portfolio": {
+  "confidence": 0.95,
+  "horizon_days": 1,
+  "n_sims": 10000,
+  "mc_dist": "t",
+  "benchmark": "SPY",
+  "portfolio_value": 100000,
+  "holdings": {
+   "SPY": 60,
+   "TLT": 40
+  }
+ },
+ "risk": {
+  "meta": {
+   "source": "sample",
+   "start": "2021-12-15",
+   "end": "2026-12-15",
+   "days": 1305,
+   "weights": {
+    "SPY": 0.6,
+    "TLT": 0.4
+   }
+  },
+  "annual_return": 0.08640201449866347,
+  "annual_volatility": 0.127273705493695,
+  "sharpe_rf0": 0.7147995125616292,
+  "beta": 0.6336038919197342,
+  "max_drawdown": -0.20787384332199677,
+  "diversification_ratio": 1.2921316438103307,
+  "average_correlation": 0.1080739258191592,
+  "var": {
+   "confidence": 0.95,
+   "horizon_days": 1,
+   "historical": 0.012425560710101884,
+   "parametric": 0.012826584608660221,
+   "monte_carlo": 0.011954111630162412,
+   "monte_carlo_ci95": [
+    0.011543311978413602,
+    0.012364911281911221
+   ],
+   "monte_carlo_dist": "t"
+  },
+  "expected_shortfall": {
+   "historical": 0.016182337897346022,
+   "parametric": 0.01617676634226363,
+   "monte_carlo": 0.01697853080307958
+  },
+  "risk_contributions": {
+   "SPY": {
+    "weight": 0.6,
+    "share_of_risk": 0.7649067408019856
+   },
+   "TLT": {
+    "weight": 0.4,
+    "share_of_risk": 0.23509325919801444
+   }
+  }
+ }
+}
